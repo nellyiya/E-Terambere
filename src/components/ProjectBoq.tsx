@@ -91,17 +91,27 @@ function BoqDialog({
     err.description = 'Enter a description of at least 2 characters.'
   }
 
-  if (!v.unit.trim()) {
-    err.unit = 'Enter a unit.'
+  const allowedUnits = ['m', 'm2', 'm3', 'kg', 'Ls', 'pcs']
+
+  if (!allowedUnits.includes(v.unit) && (!item || v.unit !== item.unit)) {
+    err.unit = 'Select a valid unit.'
   }
 
   if (!Number.isInteger(rate) || rate <= 0) {
     err.rate = 'Enter a whole rate above 0.'
   }
 
-  if (quantity !== null && (!Number.isFinite(quantity) || quantity < 0)) {
-    err.quantity = 'Enter a valid quantity or leave it empty.'
+  if (quantity === null || !Number.isFinite(quantity) || quantity < 0) {
+    err.quantity = 'Enter a valid quantity.'
   }
+
+  const amount =
+    quantity !== null &&
+    Number.isFinite(quantity) &&
+    Number.isInteger(rate) &&
+    rate > 0
+      ? quantity * rate
+      : null
 
   const selectedSection = sections.find(
     section => String(section.id) === v.sectionId,
@@ -166,38 +176,59 @@ function BoqDialog({
           </button>
         </div>
 
-        <label className="block text-sm">
-          Item description
-          <input
-            value={v.description}
-            onChange={e => setV({ ...v, description: e.target.value })}
-            autoFocus
-            className={`${cls} ${border('description')}`}
-          />
-          <ErrorText field="description" />
-        </label>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="block text-sm">
+            Item No
+            <input
+              value={item ? String(item.itemNo) : 'Assigned automatically'}
+              readOnly
+              className={`${cls} bg-slate-50 text-slate-500`}
+            />
+          </label>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <label className="block text-sm">
+            Item Description
+            <input
+              value={v.description}
+              onChange={e => setV({ ...v, description: e.target.value })}
+              autoFocus
+              className={`${cls} ${border('description')}`}
+            />
+            <ErrorText field="description" />
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="block text-sm">
             Unit
-            <input
+            <select
               value={v.unit}
               onChange={e => setV({ ...v, unit: e.target.value })}
-              placeholder="m³, kg, m²"
               className={`${cls} ${border('unit')}`}
-            />
+            >
+              <option value="">Select unit</option>
+              {v.unit && !['m', 'm2', 'm3', 'kg', 'Ls', 'pcs'].includes(v.unit) && (
+                <option value={v.unit}>Existing: {v.unit}</option>
+              )}
+              <option value="m">m</option>
+              <option value="m2">m2</option>
+              <option value="m3">m3</option>
+              <option value="kg">kg</option>
+              <option value="Ls">Ls</option>
+              <option value="pcs">pcs</option>
+            </select>
             <ErrorText field="unit" />
           </label>
 
           <label className="block text-sm">
-            Contract quantity
+            Qty
             <input
               type="number"
               min="0"
               step="any"
+              required
               value={v.quantity}
               onChange={e => setV({ ...v, quantity: e.target.value })}
-              placeholder="Optional"
               className={`${cls} ${border('quantity')}`}
             />
             <ErrorText field="quantity" />
@@ -209,11 +240,25 @@ function BoqDialog({
               type="number"
               min="1"
               step="1"
+              required
               value={v.rate}
               onChange={e => setV({ ...v, rate: e.target.value })}
               className={`${cls} ${border('rate')}`}
             />
             <ErrorText field="rate" />
+          </label>
+
+          <label className="block text-sm">
+            Amount (RWF)
+            <input
+              value={amount === null ? '' : fmt(amount)}
+              readOnly
+              placeholder="Calculated automatically"
+              className={`${cls} bg-slate-50 font-medium text-slate-700`}
+            />
+            <span className="mt-1 block text-xs text-slate-500">
+              Qty x Rate
+            </span>
           </label>
         </div>
 
