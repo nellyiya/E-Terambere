@@ -10,7 +10,7 @@ import Notifications from './Notifications'
 import ThemeToggle from './ThemeToggle'
 export const nav = [
   ['Dashboard','/dashboard',LayoutDashboard],['Projects','/projects',FolderKanban],['Supervisors','/supervisors',Users],['Daily Reports','/reports',FileText],
-  ['Cost Management','/project-management',Wallet],['Settings','/settings',Settings]] as const
+  ['Project Management','/project-management',Wallet],['Settings','/settings',Settings]] as const
 // Brand teal from the target design. Set here so the whole app picks it up without editing the CSS file.
 const theme = { '--color-brand': '#1c8578' } as CSSProperties
 export default function Layout() {
