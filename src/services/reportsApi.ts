@@ -133,6 +133,8 @@ export interface EquipmentLine {
   fuelReceived: number
   fuelUsed: number
   fuelBalance: number
+  rateSnapshot?: number | null
+  rateSource?: string | null
 }
 
 export interface MaterialLine {
@@ -140,6 +142,8 @@ export interface MaterialLine {
   name: string
   quantity: number
   unit: string
+  rateSnapshot?: number | null
+  rateSource?: string | null
 }
 
 export interface WorkerLine {
@@ -239,6 +243,8 @@ export const getReport = async (code: string): Promise<ReportDetail> => {
         kind?: 'Machine' | 'Truck' | 'Tool'
         trips_sand?: number
         trips_stones?: number
+        rate_snapshot?: number | null
+        rate_source?: string | null
       }) => ({
         kind: e.kind ?? 'Machine',
         name: e.name,
@@ -249,10 +255,26 @@ export const getReport = async (code: string): Promise<ReportDetail> => {
         fuelReceived: e.fuel_received,
         fuelUsed: e.fuel_used,
         fuelBalance: e.fuel_balance,
+        rateSnapshot: e.rate_snapshot ?? null,
+        rateSource: e.rate_source ?? null,
       }),
     ),
 
-    materials: d.materials,
+    materials: (d.materials ?? []).map((m: {
+      kind: 'received' | 'used'
+      name: string
+      quantity: number
+      unit: string
+      rate_snapshot?: number | null
+      rate_source?: string | null
+    }) => ({
+      kind: m.kind,
+      name: m.name,
+      quantity: Number(m.quantity),
+      unit: m.unit,
+      rateSnapshot: m.rate_snapshot ?? null,
+      rateSource: m.rate_source ?? null,
+    })),
 
     workers: d.workers.map(
       (w: {

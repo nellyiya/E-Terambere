@@ -50,7 +50,7 @@ function RateDialog({ code, kind, name, unit, current, rateId, onClose }: { code
           <input type="number" min="0" value={v} autoFocus onChange={e => setV(e.target.value)} className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm ${touched && bad ? 'border-red-400' : 'border-slate-200'}`} />
           {touched && bad && <span className="mt-1 block text-xs text-red-600">Enter a whole rate above 0.</span>}
         </label>
-        <p className="text-xs text-slate-500">{kind === 'equipment' ? 'Operating hours are multiplied by this rate.' : 'Quantities received are multiplied by this rate.'}</p>
+        <p className="text-xs text-slate-500">{kind === 'equipment' ? 'Operating hours in future report approvals are multiplied by this rate. Existing approved reports keep their saved rates.' : 'Received quantities in future report approvals are multiplied by this rate. Existing approved reports keep their saved rates.'}</p>
         <div className="flex justify-between">
           <span>{rateId && <button type="button" onClick={() => { del.reset(); setAsk('remove') }} className="text-sm text-red-700">Remove rate</button>}</span>
           <span className="space-x-2">
@@ -58,8 +58,8 @@ function RateDialog({ code, kind, name, unit, current, rateId, onClose }: { code
             <button className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white">Save rate</button>
           </span>
         </div>
-        {ask === 'save' && <ConfirmDialog title="Apply this rate?" confirmLabel="Yes, apply it" busy={save.isPending} error={save.error ? errMsg(save.error) : undefined} onConfirm={() => save.mutate()} onCancel={() => setAsk(null)}>{name} will be valued at {num(rate)} RWF per {per}.</ConfirmDialog>}
-        {ask === 'remove' && <ConfirmDialog danger title="Remove this rate?" confirmLabel="Yes, remove it" busy={del.isPending} error={del.error ? errMsg(del.error) : undefined} onConfirm={() => del.mutate()} onCancel={() => setAsk(null)}>The cost for {name} will be removed from totals.</ConfirmDialog>}
+        {ask === 'save' && <ConfirmDialog title="Apply this rate?" confirmLabel="Yes, apply it" busy={save.isPending} error={save.error ? errMsg(save.error) : undefined} onConfirm={() => save.mutate()} onCancel={() => setAsk(null)}>{name} will use {num(rate)} RWF per {per} for future report approvals only. Existing saved rates will not change.</ConfirmDialog>}
+        {ask === 'remove' && <ConfirmDialog danger title="Remove this rate?" confirmLabel="Yes, remove it" busy={del.isPending} error={del.error ? errMsg(del.error) : undefined} onConfirm={() => del.mutate()} onCancel={() => setAsk(null)}>The current rate for {name} will be removed for future approvals. Existing approved report costs and saved rates will remain unchanged.</ConfirmDialog>}
       </form>
     </div>
   )
@@ -118,7 +118,14 @@ export function ProjectEquipment({ id }: { id: string }) {
   const [rate, setRateFor] = useState<EquipGroup | null>(null)
   const g = q.data?.groups ?? []
   const known = g.filter(x => x.amount !== null)
-  const missing = g.length - known.length
+  const unpriced = g.reduce((a, x) => a + (x.unpriced_records ?? 0), 0)
+  const legacy = g.reduce((a, x) => a + (x.legacy_estimate_count ?? 0), 0)
+  const varied = g.filter(x => x.rate_varies).length
+  const rateNote = [
+    unpriced ? `${unpriced} equipment record(s) have no saved rate; their cost is excluded.` : '',
+    legacy ? `${legacy} record(s) use legacy estimates, not verified historical rates.` : '',
+    varied ? `${varied} equipment group(s) contain multiple saved rates.` : '',
+  ].filter(Boolean).join(' ')
 
   // collect all unique dates across all equipment records
   const allDates = [...new Set(g.flatMap(x => x.records.map((r: EquipRec) => r.date)))].sort()
@@ -143,7 +150,11 @@ export function ProjectEquipment({ id }: { id: string }) {
     return {
       id: x.key,
       label: <span className="font-medium">{x.name}</span>,
-      sublabel: x.rate ? `${num(x.rate)} RWF/hr` : 'No rate set',
+      sublabel: [
+        x.rate_varies ? 'Multiple saved rates' : x.rate != null ? `${num(x.rate)} RWF/hr` : 'No saved rate',
+        (x.unpriced_records ?? 0) > 0 ? `${x.unpriced_records} unpriced` : '',
+        (x.legacy_estimate_count ?? 0) > 0 ? `${x.legacy_estimate_count} legacy estimate(s)` : '',
+      ].filter(Boolean).join(' \u00b7 '),
       cells,
       totals: [
         <span key="hrs">{num(x.hours)}h</span>,
@@ -164,7 +175,7 @@ export function ProjectEquipment({ id }: { id: string }) {
   return (
     <Frame
       loading={q.isLoading} error={q.error} retry={q.refetch} resolved={q.data?.period}
-      note={missing ? `${missing} machine${missing > 1 ? 's have' : ' has'} no hire rate yet — cost not included. Click "Set rate" to add one.` : undefined}
+      note={rateNote || undefined}
       stats={[
         ['Machines', String(g.length)],
         ['Operating hours', num(g.reduce((a, x) => a + x.hours, 0))],
@@ -184,12 +195,12 @@ export function ProjectEquipment({ id }: { id: string }) {
         <div className="mt-3 flex flex-wrap gap-2">
           {g.map(x => (
             <button key={x.key} onClick={() => setRateFor(x)} className="rounded-full border border-slate-200 px-3 py-1 text-xs text-brand hover:border-brand">
-              {x.name} · {x.rate ? `${num(x.rate)} RWF/hr` : 'Set rate'}
+              {x.name} \u00b7 {x.rate_varies ? 'Multiple saved rates' : x.rate != null ? `${num(x.rate)} RWF/hr` : 'Set future rate'}
             </button>
           ))}
         </div>
       )}
-      {rate && <RateDialog code={id} kind="equipment" name={rate.name} current={rate.rate} rateId={rate.rate_id} onClose={() => setRateFor(null)} />}
+      {rate && <RateDialog code={id} kind="equipment" name={rate.name} current={rate.current_rate ?? null} rateId={rate.rate_id} onClose={() => setRateFor(null)} />}
     </Frame>
   )
 }
@@ -264,7 +275,14 @@ export function ProjectMaterials({ id }: { id: string }) {
   const q = useSec<{ groups: MatGroup[] }>(id, 'materials')
   const [rate, setRateFor] = useState<MatGroup | null>(null)
   const g = q.data?.groups ?? []
-  const missing = g.filter(x => x.received > 0 && x.rate === null).length
+  const unpriced = g.reduce((a, x) => a + (x.unpriced_records ?? 0), 0)
+  const legacy = g.reduce((a, x) => a + (x.legacy_estimate_count ?? 0), 0)
+  const varied = g.filter(x => x.rate_varies).length
+  const rateNote = [
+    unpriced ? `${unpriced} received material record(s) have no saved rate; their cost is excluded.` : '',
+    legacy ? `${legacy} record(s) use legacy estimates, not verified historical rates.` : '',
+    varied ? `${varied} material group(s) contain multiple saved rates.` : '',
+  ].filter(Boolean).join(' ')
   const known = g.filter(x => x.amount !== null)
 
   const allDates = [...new Set(g.flatMap(x => x.records.map(r => r.date)))].sort()
@@ -286,7 +304,11 @@ export function ProjectMaterials({ id }: { id: string }) {
     return {
       id: x.key,
       label: <span className="font-medium">{x.name}</span>,
-      sublabel: `${x.unit}${x.rate ? ` · ${num(x.rate)} RWF/${x.unit}` : ' · no rate'}`,
+      sublabel: [
+        x.rate_varies ? `${x.unit} \u00b7 Multiple saved rates` : `${x.unit}${x.rate != null ? ` \u00b7 ${num(x.rate)} RWF/${x.unit}` : ' \u00b7 no saved rate'}`,
+        (x.unpriced_records ?? 0) > 0 ? `${x.unpriced_records} unpriced` : '',
+        (x.legacy_estimate_count ?? 0) > 0 ? `${x.legacy_estimate_count} legacy estimate(s)` : '',
+      ].filter(Boolean).join(' \u00b7 '),
       cells,
       totals: [
         <span key="recv" className="text-brand">+{num(x.received)}</span>,
@@ -307,10 +329,10 @@ export function ProjectMaterials({ id }: { id: string }) {
   return (
     <Frame
       loading={q.isLoading} error={q.error} retry={q.refetch} resolved={q.data?.period}
-      note={missing ? `${missing} material${missing > 1 ? 's have' : ' has'} no unit rate — cost not included. Click "Set rate" to add one.` : undefined}
+      note={rateNote || undefined}
       stats={[
         ['Materials', String(g.length)],
-        ['With a rate', String(known.length)],
+        ['Groups with recorded cost', String(known.length)],
         ['Total received', num(g.reduce((a, x) => a + x.received, 0))],
         ['Cost (received)', known.length ? money(known.reduce((a, x) => a + (x.amount ?? 0), 0)) : 'Not recorded'],
       ]}
@@ -332,12 +354,12 @@ export function ProjectMaterials({ id }: { id: string }) {
         <div className="mt-3 flex flex-wrap gap-2">
           {g.map(x => (
             <button key={x.key} onClick={() => setRateFor(x)} className="rounded-full border border-slate-200 px-3 py-1 text-xs text-brand hover:border-brand">
-              {x.name} ({x.unit}) · {x.rate ? `${num(x.rate)} RWF/${x.unit}` : 'Set rate'}
+              {x.name} ({x.unit}) \u00b7 {x.rate_varies ? 'Multiple saved rates' : x.rate != null ? `${num(x.rate)} RWF/${x.unit}` : 'Set future rate'}
             </button>
           ))}
         </div>
       )}
-      {rate && <RateDialog code={id} kind="material" name={rate.name} unit={rate.unit} current={rate.rate} rateId={rate.rate_id} onClose={() => setRateFor(null)} />}
+      {rate && <RateDialog code={id} kind="material" name={rate.name} unit={rate.unit} current={rate.current_rate ?? null} rateId={rate.rate_id} onClose={() => setRateFor(null)} />}
     </Frame>
   )
 }

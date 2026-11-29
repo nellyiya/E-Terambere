@@ -84,14 +84,31 @@ def cost_events(db: Session, pids: list[int] | None, d_from: date | None = None,
     if site_id: rc.append(Report.site_id == site_id)
     for d, pid, hc, wage in db.execute(select(Report.report_date, Report.project_id, ReportWorker.headcount, ReportWorker.daily_wage).join(ReportWorker, ReportWorker.report_id == Report.id).where(*rc)).all():
         ev.append((d, pid, "labour", hc * wage))
-    rates = rate_map(db, pids)
-    for d, pid, name, hours in db.execute(select(Report.report_date, Report.project_id, ReportEquipment.name, ReportEquipment.hours).join(ReportEquipment, ReportEquipment.report_id == Report.id).where(*rc)).all():
-        r = rates.get((pid, "equipment", norm(name)))
-        if r is not None: ev.append((d, pid, "equipment", round(float(hours) * r)))
-    for d, pid, name, unit, qty in db.execute(select(Report.report_date, Report.project_id, ReportMaterial.name, ReportMaterial.unit, ReportMaterial.quantity).join(ReportMaterial, ReportMaterial.report_id == Report.id)
-                                              .where(*rc, ReportMaterial.kind == "received")).all():
-        r = rates.get((pid, "material", mkey(name, unit)))
-        if r is not None: ev.append((d, pid, "materials", round(float(qty) * r)))
+    for d, pid, hours, rate in db.execute(
+        select(
+            Report.report_date,
+            Report.project_id,
+            ReportEquipment.hours,
+            ReportEquipment.rate_snapshot,
+        )
+        .join(ReportEquipment, ReportEquipment.report_id == Report.id)
+        .where(*rc)
+    ).all():
+        if rate is not None:
+            ev.append((d, pid, "equipment", round(float(hours) * rate)))
+
+    for d, pid, qty, rate in db.execute(
+        select(
+            Report.report_date,
+            Report.project_id,
+            ReportMaterial.quantity,
+            ReportMaterial.rate_snapshot,
+        )
+        .join(ReportMaterial, ReportMaterial.report_id == Report.id)
+        .where(*rc, ReportMaterial.kind == "received")
+    ).all():
+        if rate is not None:
+            ev.append((d, pid, "materials", round(float(qty) * rate)))
     oc = [CostEntry.report_id.is_(None)]
     if pids is not None: oc.append(CostEntry.project_id.in_(pids))
     if d_from: oc.append(CostEntry.cost_date >= d_from)

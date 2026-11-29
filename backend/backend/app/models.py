@@ -129,6 +129,8 @@ class ReportEquipment(Base):  # "Equipment used": machine, what it did, hours an
     trips_sand: Mapped[int | None] = mapped_column(nullable=True)
     trips_stones: Mapped[int | None] = mapped_column(nullable=True)
     fuel_opening: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    rate_snapshot: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    rate_source: Mapped[str | None] = mapped_column(String(24), nullable=True)
 
 class ReportMaterial(Base):  # materials received / used
     __tablename__ = "report_materials"
@@ -138,6 +140,8 @@ class ReportMaterial(Base):  # materials received / used
     name: Mapped[str] = mapped_column(String(100))
     quantity: Mapped[float] = mapped_column(Numeric(14, 2))
     unit: Mapped[str] = mapped_column(String(20))
+    rate_snapshot: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    rate_source: Mapped[str | None] = mapped_column(String(24), nullable=True)
 
 class ReportWorker(Base):  # casual workers: role, number of people, wage per day. Labor cost = headcount x daily_wage
     __tablename__ = "report_workers"

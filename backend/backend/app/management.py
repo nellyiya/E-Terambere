@@ -31,26 +31,87 @@ def in_period(d: date, a: date | None, b: date | None) -> bool:
 
 # ---------------------------------------------------------------- the five categories
 def equipment_groups(db: Session, pid: int, a, b) -> list[dict]:
-    rates = {r.key: r for r in db.scalars(select(ProjectRate).where(ProjectRate.project_id == pid, ProjectRate.kind == "equipment"))}
-    rows = db.execute(select(Report.report_date, Report.id, Report.code, Site.name, ReportEquipment.name, ReportEquipment.details, ReportEquipment.hours, ReportEquipment.fuel_received, ReportEquipment.fuel_used, ReportEquipment.fuel_balance)
-                      .join(Report, Report.id == ReportEquipment.report_id).join(Site, Site.id == Report.site_id).where(*rep_cond(pid, a, b)).order_by(Report.report_date, Report.id, ReportEquipment.id)).all()
-    g: dict[str, dict] = {}
-    for d, rid, code, site, name, details, hours, fr, fu, fb in rows:  # same machine = same name and registration, however it is spaced or capitalised
-        k = norm(name); rate = rates.get(k)
-        x = g.setdefault(k, dict(name=name, dates=set(), reports=set(), hours=0.0, trips=0, fr=0.0, fu=0.0, fb=0.0, records=[]))
-        trips = sum(int(t) for t in re.findall(r"(\d+)\s*trips?", details or "", re.I))
-        x.update(name=name, fb=float(fb)); x["dates"].add(d); x["reports"].add(rid)
-        x["hours"] += float(hours); x["trips"] += trips; x["fr"] += float(fr); x["fu"] += float(fu)
-        x["records"].append(dict(date=d, report=code, site=site, hours=float(hours), trips=trips, fuel_received=float(fr), fuel_used=float(fu), fuel_balance=float(fb), details=details,
-                                 amount=round(float(hours) * rate.rate) if rate else None))
+    current_rates = {
+        r.key: r for r in db.scalars(
+            select(ProjectRate).where(
+                ProjectRate.project_id == pid,
+                ProjectRate.kind == "equipment",
+            )
+        )
+    }
+    rows = db.execute(
+        select(
+            Report.report_date, Report.id, Report.code, Site.name,
+            ReportEquipment.name, ReportEquipment.details,
+            ReportEquipment.hours, ReportEquipment.fuel_received,
+            ReportEquipment.fuel_used, ReportEquipment.fuel_balance,
+            ReportEquipment.rate_snapshot, ReportEquipment.rate_source,
+        )
+        .join(Report, Report.id == ReportEquipment.report_id)
+        .join(Site, Site.id == Report.site_id)
+        .where(*rep_cond(pid, a, b))
+        .order_by(Report.report_date, Report.id, ReportEquipment.id)
+    ).all()
+
+    groups: dict[str, dict] = {}
+    for d, rid, code, site, name, details, hours, fr, fu, fb, rate, source in rows:
+        key = norm(name)
+        group = groups.setdefault(key, dict(
+            name=name, dates=set(), reports=set(), hours=0.0, trips=0,
+            fr=0.0, fu=0.0, fb=0.0, records=[]
+        ))
+        trips = sum(
+            int(t) for t in re.findall(r"(\d+)\s*trips?", details or "", re.I)
+        )
+        group.update(name=name, fb=float(fb))
+        group["dates"].add(d)
+        group["reports"].add(rid)
+        group["hours"] += float(hours)
+        group["trips"] += trips
+        group["fr"] += float(fr)
+        group["fu"] += float(fu)
+        amount = round(float(hours) * rate) if rate is not None else None
+        group["records"].append(dict(
+            date=d, report=code, site=site, hours=float(hours), trips=trips,
+            fuel_received=float(fr), fuel_used=float(fu),
+            fuel_balance=float(fb), details=details,
+            rate_snapshot=rate, rate_source=source, amount=amount,
+        ))
+
     out = []
-    for k, x in sorted(g.items(), key=lambda kv: kv[1]["name"].lower()):
-        rate = rates.get(k); amount = sum(r["amount"] for r in x["records"]) if rate else None
-        out.append(dict(key=k, name=x["name"], days_used=len(x["dates"]), reports=len(x["reports"]), hours=round(x["hours"], 2), trips=x["trips"], fuel_received=round(x["fr"], 2), fuel_used=round(x["fu"], 2), fuel_balance=round(x["fr"] - x["fu"], 2),
-                        rate=rate.rate if rate else None, rate_id=rate.id if rate else None, amount=amount,
-                        calc=f"{fmt(x['hours'])} hours × {rate.rate:,} RWF per hour = {amount:,} RWF" if rate else "No hire rate has been recorded for this machine, so no amount is calculated. Hours, trips and fuel are still tracked.",
-                        records=x["records"]))
+    for key, group in sorted(groups.items(), key=lambda item: item[1]["name"].lower()):
+        records = group["records"]
+        priced = [r for r in records if r["rate_snapshot"] is not None]
+        rates = {r["rate_snapshot"] for r in priced}
+        sources = {r["rate_source"] for r in priced if r["rate_source"]}
+        current_rate = current_rates.get(key)
+        amount = sum(r["amount"] for r in priced) if priced else None
+        out.append(dict(
+            key=key, name=group["name"],
+            days_used=len(group["dates"]), reports=len(group["reports"]),
+            hours=round(group["hours"], 2), trips=group["trips"],
+            fuel_received=round(group["fr"], 2),
+            fuel_used=round(group["fu"], 2),
+            fuel_balance=round(group["fr"] - group["fu"], 2),
+            rate=next(iter(rates)) if len(rates) == 1 and len(priced) == len(records) else None,
+            rate_varies=len(rates) > 1,
+            rate_id=current_rate.id if current_rate else None,
+            current_rate=int(current_rate.rate) if current_rate else None,
+            amount=amount,
+            unpriced_records=len(records) - len(priced),
+            legacy_estimate_count=sum(
+                1 for r in records if r["rate_source"] == "legacy_estimate"
+            ),
+            rate_source=next(iter(sources)) if len(sources) == 1 else ("mixed" if sources else None),
+            calc=(
+                f"{fmt(group['hours'])} hours x saved report rates = {amount:,} RWF"
+                if amount is not None
+                else "No saved hire rate is available for these report lines, so no amount is calculated."
+            ),
+            records=records,
+        ))
     return out
+
 
 def labour_groups(db: Session, pid: int, a, b) -> list[dict]:
     rows = db.execute(select(Report.report_date, Report.code, Site.name, ReportWorker.role, ReportWorker.headcount, ReportWorker.daily_wage)
@@ -70,22 +131,81 @@ def labour_groups(db: Session, pid: int, a, b) -> list[dict]:
     return out
 
 def material_groups(db: Session, pid: int, a, b) -> list[dict]:
-    rates = {r.key: r for r in db.scalars(select(ProjectRate).where(ProjectRate.project_id == pid, ProjectRate.kind == "material"))}
-    rows = db.execute(select(Report.report_date, Report.code, Site.name, ReportMaterial.kind, ReportMaterial.name, ReportMaterial.unit, ReportMaterial.quantity)
-                      .join(Report, Report.id == ReportMaterial.report_id).join(Site, Site.id == Report.site_id).where(*rep_cond(pid, a, b)).order_by(Report.report_date, Report.id, ReportMaterial.id)).all()
-    g: dict[str, dict] = {}
-    for d, code, site, kind, name, unit, qty in rows:
-        k = mkey(name, unit); rate = rates.get(k)
-        x = g.setdefault(k, dict(name=name.strip(), unit=unit.strip(), received=0.0, used=0.0, records=[]))
-        x["received" if kind == "received" else "used"] += float(qty)
-        x["records"].append(dict(date=d, report=code, site=site, kind=kind, quantity=float(qty), amount=round(float(qty) * rate.rate) if rate and kind == "received" else None))
+    current_rates = {
+        r.key: r for r in db.scalars(
+            select(ProjectRate).where(
+                ProjectRate.project_id == pid,
+                ProjectRate.kind == "material",
+            )
+        )
+    }
+    rows = db.execute(
+        select(
+            Report.report_date, Report.code, Site.name,
+            ReportMaterial.kind, ReportMaterial.name, ReportMaterial.unit,
+            ReportMaterial.quantity, ReportMaterial.rate_snapshot,
+            ReportMaterial.rate_source,
+        )
+        .join(Report, Report.id == ReportMaterial.report_id)
+        .join(Site, Site.id == Report.site_id)
+        .where(*rep_cond(pid, a, b))
+        .order_by(Report.report_date, Report.id, ReportMaterial.id)
+    ).all()
+
+    groups: dict[str, dict] = {}
+    for d, code, site, kind, name, unit, qty, rate, source in rows:
+        key = mkey(name, unit)
+        group = groups.setdefault(key, dict(
+            name=name.strip(), unit=unit.strip(),
+            received=0.0, used=0.0, records=[]
+        ))
+        group["received" if kind == "received" else "used"] += float(qty)
+        amount = (
+            round(float(qty) * rate)
+            if rate is not None and kind == "received"
+            else None
+        )
+        group["records"].append(dict(
+            date=d, report=code, site=site, kind=kind,
+            quantity=float(qty), rate_snapshot=rate,
+            rate_source=source, amount=amount,
+        ))
+
     out = []
-    for k, x in sorted(g.items(), key=lambda kv: kv[1]["name"].lower()):
-        rate = rates.get(k); amount = sum(r["amount"] for r in x["records"] if r["amount"] is not None) if rate else None
-        out.append(dict(key=k, name=x["name"], unit=x["unit"], received=round(x["received"], 2), used=round(x["used"], 2), balance=round(x["received"] - x["used"], 2), rate=rate.rate if rate else None, rate_id=rate.id if rate else None,
-                        amount=amount, calc=(f"{fmt(x['received'])} {x['unit']} received × {rate.rate:,} RWF per {x['unit']} = {amount:,} RWF. Materials used ({fmt(x['used'])} {x['unit']}) are tracked separately and are not added again." if rate
-                                             else "No unit rate has been recorded for this material, so no amount is calculated. Quantities received and used are still tracked."), records=x["records"]))
+    for key, group in sorted(groups.items(), key=lambda item: item[1]["name"].lower()):
+        received_records = [
+            r for r in group["records"] if r["kind"] == "received"
+        ]
+        priced = [r for r in received_records if r["rate_snapshot"] is not None]
+        rates = {r["rate_snapshot"] for r in priced}
+        sources = {r["rate_source"] for r in priced if r["rate_source"]}
+        current_rate = current_rates.get(key)
+        amount = sum(r["amount"] for r in priced) if priced else None
+        out.append(dict(
+            key=key, name=group["name"], unit=group["unit"],
+            received=round(group["received"], 2),
+            used=round(group["used"], 2),
+            balance=round(group["received"] - group["used"], 2),
+            rate=next(iter(rates)) if len(rates) == 1 and len(priced) == len(received_records) else None,
+            rate_varies=len(rates) > 1,
+            rate_id=current_rate.id if current_rate else None,
+            current_rate=int(current_rate.rate) if current_rate else None,
+            amount=amount,
+            unpriced_records=len(received_records) - len(priced),
+            legacy_estimate_count=sum(
+                1 for r in received_records if r["rate_source"] == "legacy_estimate"
+            ),
+            rate_source=next(iter(sources)) if len(sources) == 1 else ("mixed" if sources else None),
+            calc=(
+                f"{fmt(group['received'])} {group['unit']} received x saved report rates = {amount:,} RWF. "
+                f"Materials used ({fmt(group['used'])} {group['unit']}) are tracked separately."
+                if amount is not None
+                else "No saved unit rate is available for these received-material lines. Quantities remain tracked."
+            ),
+            records=group["records"],
+        ))
     return out
+
 
 def other_costs(db: Session, pid: int, a, b) -> dict:
     cond = [CostEntry.project_id == pid, CostEntry.report_id.is_(None)]
@@ -113,22 +233,95 @@ def subcontractor_groups(db: Session, pid: int, a, b) -> list[dict]:
 
 # ---------------------------------------------------------------- the management table
 def build_table(db: Session, pid: int, a, b) -> dict:
-    eq, lab, mat, oth, subs = equipment_groups(db, pid, a, b), labour_groups(db, pid, a, b), material_groups(db, pid, a, b), other_costs(db, pid, a, b), subcontractor_groups(db, pid, a, b)
-    def one_rate(items):
-        r = {i["rate"] for i in items if i["rate"] is not None}
-        return (next(iter(r)) if len(r) == 1 and all(i["rate"] is not None for i in items) else None), len(r) > 1
-    eq_priced = [g for g in eq if g["rate"] is not None]; mat_recv = [g for g in mat if g["received"] > 0]; mat_priced = [g for g in mat_recv if g["rate"] is not None]
-    eq_rate, eq_var = one_rate(eq); lab_rate, lab_var = one_rate(lab)
+    eq = equipment_groups(db, pid, a, b)
+    lab = labour_groups(db, pid, a, b)
+    mat = material_groups(db, pid, a, b)
+    oth = other_costs(db, pid, a, b)
+    subs = subcontractor_groups(db, pid, a, b)
+
+    def snapshot_rate_summary(records):
+        priced_rates = {
+            r["rate_snapshot"] for r in records
+            if r.get("rate_snapshot") is not None
+        }
+        all_priced = bool(records) and all(
+            r.get("rate_snapshot") is not None for r in records
+        )
+        return (
+            next(iter(priced_rates)) if all_priced and len(priced_rates) == 1 else None,
+            len(priced_rates) > 1,
+        )
+
+    equipment_records = [r for group in eq for r in group["records"]]
+    received_records = [
+        r for group in mat for r in group["records"]
+        if r["kind"] == "received"
+    ]
+    eq_rate, eq_var = snapshot_rate_summary(equipment_records)
+    mat_rate, mat_var = snapshot_rate_summary(received_records)
+
+    lab_rates = {g["rate"] for g in lab if g["rate"] is not None}
+    lab_rate = (
+        next(iter(lab_rates))
+        if len(lab_rates) == 1 and all(g["rate"] is not None for g in lab)
+        else None
+    )
+    lab_var = len(lab_rates) > 1
+
+    eq_priced_amounts = [g["amount"] for g in eq if g["amount"] is not None]
+    mat_priced_amounts = [g["amount"] for g in mat if g["amount"] is not None]
+    eq_unpriced = sum(1 for r in equipment_records if r["rate_snapshot"] is None)
+    mat_unpriced = sum(1 for r in received_records if r["rate_snapshot"] is None)
     sub_active = [s for s in subs if s["records"]]
+
     rows = [
-        dict(item_no=1, key="equipment", description=LABELS["equipment"], unit="hours", quantity=round(sum(g["hours"] for g in eq), 2), rate=eq_rate, rate_varies=eq_var, amount=sum(g["amount"] for g in eq_priced) if eq_priced else None,
-             note=f"{len(eq) - len(eq_priced)} of {len(eq)} machines have no hire rate yet, so their cost is not included." if len(eq) > len(eq_priced) else None),
-        dict(item_no=2, key="labour", description=LABELS["labour"], unit="person-days", quantity=sum(g["person_days"] for g in lab), rate=lab_rate, rate_varies=lab_var, amount=sum(g["amount"] for g in lab), note=None),
-        dict(item_no=3, key="materials", description=LABELS["materials"], unit="materials", quantity=len(mat), rate=None, rate_varies=False, amount=sum(g["amount"] for g in mat_priced) if mat_priced else None,
-             note=f"{len(mat_recv) - len(mat_priced)} of {len(mat_recv)} received materials have no unit rate yet, so their cost is not included." if len(mat_recv) > len(mat_priced) else None),
-        dict(item_no=4, key="other", description=LABELS["other"], unit="records", quantity=len(oth["records"]), rate=None, rate_varies=False, amount=oth["total"], note=None),
-        dict(item_no=5, key="subcontractors", description=LABELS["subcontractors"], unit="subcontractors", quantity=len(sub_active), rate=None, rate_varies=False, amount=sum(s["spent_in_period"] for s in subs), note=None)]
-    return {"rows": rows, "total": sum(r["amount"] for r in rows if r["amount"] is not None), "incomplete": any(r["note"] for r in rows)}
+        dict(
+            item_no=1, key="equipment", description=LABELS["equipment"],
+            unit="hours", quantity=round(sum(g["hours"] for g in eq), 2),
+            rate=eq_rate, rate_varies=eq_var,
+            amount=sum(eq_priced_amounts) if eq_priced_amounts else None,
+            note=(
+                f"{eq_unpriced} of {len(equipment_records)} equipment report lines have no saved rate; "
+                "their cost is not included."
+                if eq_unpriced else None
+            ),
+        ),
+        dict(
+            item_no=2, key="labour", description=LABELS["labour"],
+            unit="person-days",
+            quantity=sum(g["person_days"] for g in lab),
+            rate=lab_rate, rate_varies=lab_var,
+            amount=sum(g["amount"] for g in lab), note=None,
+        ),
+        dict(
+            item_no=3, key="materials", description=LABELS["materials"],
+            unit="materials", quantity=len(mat),
+            rate=mat_rate, rate_varies=mat_var,
+            amount=sum(mat_priced_amounts) if mat_priced_amounts else None,
+            note=(
+                f"{mat_unpriced} of {len(received_records)} received-material report lines have no saved rate; "
+                "their cost is not included."
+                if mat_unpriced else None
+            ),
+        ),
+        dict(
+            item_no=4, key="other", description=LABELS["other"],
+            unit="records", quantity=len(oth["records"]),
+            rate=None, rate_varies=False, amount=oth["total"], note=None,
+        ),
+        dict(
+            item_no=5, key="subcontractors",
+            description=LABELS["subcontractors"], unit="subcontractors",
+            quantity=len(sub_active), rate=None, rate_varies=False,
+            amount=sum(s["spent_in_period"] for s in subs), note=None,
+        ),
+    ]
+    return {
+        "rows": rows,
+        "total": sum(r["amount"] for r in rows if r["amount"] is not None),
+        "incomplete": any(r["note"] for r in rows),
+    }
+
 
 def period_out(period: dict) -> dict:
     return {"key": period["key"], "from": period["from"], "to": period["to"]}
@@ -253,7 +446,19 @@ def edit_sub(sid: int, body: SubIn, db: Session = Depends(get_db)):
 
 @router.delete("/subcontractors/{sid}", status_code=204)
 def delete_sub(sid: int, db: Session = Depends(get_db)):
-    db.delete(find_sub(db, sid)); db.commit()  # its cost records go with it
+    s = find_sub(db, sid)
+    cost_count = db.scalar(
+        select(func.count()).select_from(SubcontractorCost)
+        .where(SubcontractorCost.subcontractor_id == s.id)
+    ) or 0
+    if cost_count:
+        raise HTTPException(
+            409,
+            "This subcontractor has cost history and cannot be deleted. "
+            "Change its status to Terminated instead."
+        )
+    db.delete(s)
+    db.commit()
 
 def check_date(d: date):
     if d > date.today() + timedelta(days=1):
@@ -264,8 +469,15 @@ def apply_sub_cost(c: SubcontractorCost, b: SubCostIn):
 
 @router.post("/subcontractors/{sid}/costs", status_code=201)
 def add_sub_cost(sid: int, body: SubCostIn, db: Session = Depends(get_db)):
-    s = find_sub(db, sid); require_approved_report(db, s.project_id); check_date(body.cost_date)
-    c = SubcontractorCost(subcontractor_id=s.id); apply_sub_cost(c, body); db.add(c); db.commit()
+    s = find_sub(db, sid)
+    if s.status == "Terminated":
+        raise HTTPException(409, "New costs cannot be added to a terminated subcontractor.")
+    require_approved_report(db, s.project_id)
+    check_date(body.cost_date)
+    c = SubcontractorCost(subcontractor_id=s.id)
+    apply_sub_cost(c, body)
+    db.add(c)
+    db.commit()
     return sub_row(c)
 
 def find_sub_cost(db: Session, cid: int) -> SubcontractorCost:
@@ -284,7 +496,8 @@ def edit_sub_cost(cid: int, body: SubCostIn, db: Session = Depends(get_db)):
 
 @router.delete("/subcontractor-costs/{cid}", status_code=204)
 def delete_sub_cost(cid: int, db: Session = Depends(get_db)):
-    db.delete(find_sub_cost(db, cid)); db.commit()
+    db.delete(find_sub_cost(db, cid))
+    db.commit()
 
 # ---------------------------------------------------------------- reviewing daily reports
 class ReturnIn(BaseModel):
@@ -293,6 +506,39 @@ class ReturnIn(BaseModel):
 def history_out(db: Session, r: Report) -> list[dict]:
     return [dict(action=e.action, note=e.note, by=e.by, at=e.at) for e in db.scalars(select(ReportEvent).where(ReportEvent.report_id == r.id).order_by(ReportEvent.id.desc()))]
 
+def snapshot_report_rates(db: Session, report: Report) -> None:
+    rates = list(db.scalars(
+        select(ProjectRate).where(ProjectRate.project_id == report.project_id)
+    ))
+
+    equipment_rates = {
+        rate.key: rate for rate in rates if rate.kind == "equipment"
+    }
+    material_rates = {
+        rate.key: rate for rate in rates if rate.kind == "material"
+    }
+
+    equipment_lines = db.scalars(
+        select(ReportEquipment).where(ReportEquipment.report_id == report.id)
+    )
+    for line in equipment_lines:
+        rate = equipment_rates.get(norm(line.name))
+        line.rate_snapshot = int(rate.rate) if rate else None
+        line.rate_source = "approval_snapshot" if rate else None
+
+    material_lines = db.scalars(
+        select(ReportMaterial).where(ReportMaterial.report_id == report.id)
+    )
+    for line in material_lines:
+        rate = (
+            material_rates.get(mkey(line.name, line.unit))
+            if line.kind == "received"
+            else None
+        )
+        line.rate_snapshot = int(rate.rate) if rate else None
+        line.rate_source = "approval_snapshot" if rate else None
+
+
 @router.post("/reports/{code}/approve")
 def approve_report(code: str, db: Session = Depends(get_db), admin: AdminUser = Depends(admin_only)):
     r = find_report(db, code)
@@ -300,9 +546,13 @@ def approve_report(code: str, db: Session = Depends(get_db), admin: AdminUser = 
         raise HTTPException(409, "This report is already approved.")
     if r.status == "Returned":
         raise HTTPException(409, "This report was returned for correction. It must be corrected and resubmitted before it can be approved.")
+
+    snapshot_report_rates(db, r)
     r.status, r.return_note, r.reviewed_at, r.reviewed_by = "Approved", None, now(), admin.email
-    log_event(db, r, "approved", admin.email); db.commit()
+    log_event(db, r, "approved", admin.email)
+    db.commit()
     return {"id": r.code, "status": r.status}
+
 
 @router.post("/reports/{code}/return")
 def return_report(code: str, body: ReturnIn, db: Session = Depends(get_db), admin: AdminUser = Depends(admin_only)):

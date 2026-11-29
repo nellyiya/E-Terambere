@@ -20,7 +20,13 @@ type Extra = {
   work?: { itemNo: number; description: string; unit: string; quantity: number; amount: number }[]
   costs?: { category: string; description: string; amount: number }[]
 }
-type EquipExtra = { kind?: string | null; tripsSand?: number | null; tripsStones?: number | null; fuelOpening?: number | null }
+type EquipExtra = { kind?: string | null; tripsSand?: number | null; tripsStones?: number | null; fuelOpening?: number | null; rateSnapshot?: number | null; rateSource?: string | null }
+const savedRateSource = (source?: string | null) =>
+  source === 'approval_snapshot' ? 'Saved at approval' :
+  source === 'legacy_estimate' ? 'Legacy estimate' : 'No saved rate'
+const savedRate = (rate?: number | null, source?: string | null, unit = '') =>
+  rate == null ? 'No saved rate' :
+  `${num(rate)} RWF${unit ? `/${unit}` : ''} ? ${savedRateSource(source)}`
 
 const th = 'whitespace-nowrap border-b border-slate-200 px-3 py-2 text-left text-xs font-medium text-slate-500', td = 'px-3 py-3 align-top'
 const Sec = ({ t, aside, bare, children }: { t: string; aside?: React.ReactNode; bare?: boolean; children: React.ReactNode }) =>
@@ -62,8 +68,8 @@ function ReportView({ code, onClose, onAction }: { code: string; onClose: () => 
   const machineHrs = sum(eq.filter(e => (e.kind || 'Machine') === 'Machine').map(e => e.hours))
   const fuelUsed = sum(eq.map(e => Number(e.fuelUsed) || 0))
   const span = d ? hrs(d.startTime, d.endTime) : null
-  const matTable = (rows: typeof received) => rows.length === 0 ? <None /> : <Scroll><table className="w-full min-w-[14rem] text-sm"><thead><tr><th className={th}>Material</th><th className={th}>Quantity</th></tr></thead>
-    <tbody>{rows.map((m, i) => <tr key={i} className={row}><td className={td}>{m.name}</td><td className={`${td} tnum font-medium`}>{num(m.quantity)} {m.unit}</td></tr>)}</tbody></table></Scroll>
+  const matTable = (rows: typeof received) => rows.length === 0 ? <None /> : <Scroll><table className="w-full min-w-[25rem] text-sm"><thead><tr><th className={th}>Material</th><th className={th}>Quantity</th><th className={th}>Rate</th></tr></thead>
+    <tbody>{rows.map((m, i) => <tr key={i} className={row}><td className={td}>{m.name}</td><td className={`${td} tnum font-medium`}>{num(m.quantity)} {m.unit}</td><td className={`${td} text-xs text-slate-600`}>{m.kind === 'received' ? savedRate(m.rateSnapshot, m.rateSource, m.unit) : 'Not costed'}</td></tr>)}</tbody></table></Scroll>
   return (<Portal><div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-sm sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={`Report ${code}`} onClick={onClose}>
     <div onClick={e => e.stopPropagation()} className="flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-white text-left text-sm shadow-xl sm:max-h-[92dvh] sm:max-w-5xl sm:rounded-2xl">
       <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 px-6 py-4 sm:px-8">
@@ -98,14 +104,15 @@ function ReportView({ code, onClose, onAction }: { code: string; onClose: () => 
             {!!d.work?.length && <div className="mt-5"><Sub t="Bill of quantities items completed" /><Scroll><table className="w-full min-w-[28rem] text-sm"><thead><tr><th className={th}>Item</th><th className={th}>Description</th><th className={th}>Quantity</th><th className={th}>Amount</th></tr></thead>
               <tbody>{d.work.map((w, i) => <tr key={i} className={row}><td className={td}>{w.itemNo}</td><td className={td}>{w.description}</td><td className={`${td} tnum`}>{num(w.quantity)} {w.unit}</td><td className={`${td} tnum font-medium`}>{num(w.amount)} RWF</td></tr>)}</tbody></table></Scroll></div>}</Sec>
 
-          <Sec t="Equipment used" aside={eq.length ? `${eq.length}` : undefined}>{eq.length === 0 ? <None /> : <Scroll><table className="w-full min-w-[40rem] text-sm"><thead><tr><th className={th}>Equipment</th><th className={th}>Hours / trips</th><th className={th}>Opening</th><th className={th}>Received</th><th className={th}>Used</th><th className={th}>Balance</th></tr></thead>
+          <Sec t="Equipment used" aside={eq.length ? `${eq.length}` : undefined}>{eq.length === 0 ? <None /> : <Scroll><table className="w-full min-w-[40rem] text-sm"><thead><tr><th className={th}>Equipment</th><th className={th}>Hours / trips</th><th className={th}>Saved rate</th><th className={th}>Opening</th><th className={th}>Received</th><th className={th}>Used</th><th className={th}>Balance</th></tr></thead>
             <tbody>{eq.map((e, i) => { const kind = e.kind || 'Machine', tool = kind === 'Tool', truck = kind === 'Truck'
               return <tr key={i} className={row}><td className={td}><div className="font-medium capitalize text-slate-900">{e.name.toLowerCase()}</div><div className="text-xs capitalize text-slate-500">{kind}{e.details ? ` · ${e.details}` : ''}</div></td>
                 <td className={`${td} tnum`}>{tool ? '–' : truck ? `Sand ${e.tripsSand ?? 0} · Stones ${e.tripsStones ?? 0}` : `${num(e.hours)} h`}</td>
+                <td className={`${td} text-xs text-slate-600`}>{savedRate(e.rateSnapshot, e.rateSource, 'hr')}</td>
                 <td className={`${td} tnum`}>{tool || e.fuelOpening == null ? '–' : `${num(e.fuelOpening)} L`}</td><td className={`${td} tnum`}>{tool ? '–' : `${num(e.fuelReceived)} L`}</td>
                 <td className={`${td} tnum`}>{num(e.fuelUsed)} L</td>
                 <td className={`${td} tnum ${!tool && Number(e.fuelBalance) < 0 ? 'font-semibold text-red-600' : ''}`}>{tool ? '–' : `${num(e.fuelBalance)} L`}</td></tr> })}</tbody>
-            <tfoot><tr className={foot}><td className={td}>Total</td><td className={`${td} tnum`}>{num(machineHrs)} h</td><td className={td} /><td className={`${td} tnum`}>{num(sum(eq.map(e => e.fuelReceived)))} L</td><td className={`${td} tnum`}>{num(sum(eq.map(e => e.fuelUsed)))} L</td><td className={td} /></tr></tfoot></table></Scroll>}</Sec>
+            <tfoot><tr className={foot}><td className={td}>Total</td><td className={`${td} tnum`}>{num(machineHrs)} h</td><td className={td} /><td className={td} /><td className={`${td} tnum`}>{num(sum(eq.map(e => e.fuelReceived)))} L</td><td className={`${td} tnum`}>{num(sum(eq.map(e => e.fuelUsed)))} L</td><td className={td} /></tr></tfoot></table></Scroll>}</Sec>
 
           <Sec t="Casual workers" aside={d.workers.length ? `${headcount} people` : undefined}>{d.workers.length === 0 ? <None /> : <Scroll><table className="w-full min-w-[26rem] text-sm"><thead><tr><th className={th}>Category</th><th className={th}>People</th><th className={th}>Wage per day</th><th className={th}>Line total</th></tr></thead>
             <tbody>{d.workers.map((w, i) => <tr key={i} className={row}><td className={td}>{w.role}</td><td className={`${td} tnum`}>{w.headcount}</td><td className={`${td} tnum`}>{num(w.dailyWage)} RWF</td><td className={`${td} tnum font-medium`}>{num(w.headcount * w.dailyWage)} RWF</td></tr>)}</tbody>
@@ -150,7 +157,9 @@ async function downloadReport(code: string) {
     const d: any = await getReport(code)
     const acts: string[] = d.activityDetails?.length ? d.activityDetails.map((a: { description: string }) => a.description) : d.activities ?? []
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const mats = (k: string) => (d.materials ?? []).filter((m: any) => m.kind === k).map((m: any) => [m.name, `${num(m.quantity)} ${m.unit}`])
+    const sourceLabel = (s: string | null | undefined) => s === 'approval_snapshot' ? 'Saved at approval' : s === 'legacy_estimate' ? 'Legacy estimate' : 'No saved rate'
+    const rateLabel = (rate: number | null | undefined, source: string | null | undefined, unit: string) => rate == null ? 'No saved rate' : `${num(rate)} RWF/${unit} (${sourceLabel(source)})`
+    const mats = (k: string) => (d.materials ?? []).filter((m: any) => m.kind === k).map((m: any) => [m.name, `${num(m.quantity)} ${m.unit}`, k === 'received' ? rateLabel(m.rateSnapshot, m.rateSource, m.unit) : 'Not costed'])
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Report ${esc(code)}</title><style>
       body{font-family:Poppins,Arial,sans-serif;color:#0f172a;margin:32px;font-size:13px;line-height:1.5}
       h1{font-size:22px;margin:0}h2{font-size:14px;margin:26px 0 8px;padding-bottom:6px;border-bottom:1px solid #e2e8f0}
@@ -163,9 +172,9 @@ async function downloadReport(code: string) {
       <div class="grid"><div><small>Date</small>${esc(dmy(d.date))}</div><div><small>Working hours</small>${esc(d.startTime ? `${d.startTime} – ${d.endTime ?? ''}` : '–')}</div><div><small>Site</small>${esc(d.site)}</div>
       <div><small>Supervisor</small>${esc(d.supervisor || '–')}</div><div><small>Reviewed by</small>${esc(d.reviewedBy || '–')}</div></div>
       <h2>Work done</h2>${acts.length ? `<ol>${acts.map(a => `<li>${esc(a)}</li>`).join('')}</ol>` : '<p class="none">None recorded</p>'}
-      <h2>Equipment used</h2>${tbl(['Equipment', 'Hours', 'Fuel received', 'Fuel used', 'Balance'], (d.equipment ?? []).map((e: { name: string; hours: number; fuelReceived: number; fuelUsed: number; fuelBalance: number }) => [e.name, `${num(e.hours)} h`, `${num(e.fuelReceived)} L`, `${num(e.fuelUsed)} L`, `${num(e.fuelBalance)} L`]))}
-      <h2>Materials received</h2>${tbl(['Material', 'Quantity'], mats('received'))}
-      <h2>Materials used</h2>${tbl(['Material', 'Quantity'], mats('used'))}
+      <h2>Equipment used</h2>${tbl(['Equipment', 'Hours', 'Saved rate', 'Fuel received', 'Fuel used', 'Balance'], (d.equipment ?? []).map((e: { name: string; hours: number; rateSnapshot?: number | null; rateSource?: string | null; fuelReceived: number; fuelUsed: number; fuelBalance: number }) => [e.name, `${num(e.hours)} h`, rateLabel(e.rateSnapshot, e.rateSource, 'hr'), `${num(e.fuelReceived)} L`, `${num(e.fuelUsed)} L`, `${num(e.fuelBalance)} L`]))}
+      <h2>Materials received</h2>${tbl(['Material', 'Quantity', 'Saved rate'], mats('received'))}
+      <h2>Materials used</h2>${tbl(['Material', 'Quantity', 'Cost treatment'], mats('used'))}
       <h2>Casual workers</h2>${tbl(['Category', 'People', 'Wage per day', 'Line total'], (d.workers ?? []).map((x: { role: string; headcount: number; dailyWage: number }) => [x.role, x.headcount, `${num(x.dailyWage)} RWF`, `${num(x.headcount * x.dailyWage)} RWF`]))}
       <h2>Challenges</h2><p>${d.challenge?.trim() ? esc(d.challenge).replace(/\n/g, '<br>') : '<span class="none">None recorded</span>'}</p>
       <h2>Comments</h2><p>${d.notes?.trim() ? esc(d.notes).replace(/\n/g, '<br>') : '<span class="none">None recorded</span>'}</p></body></html>`

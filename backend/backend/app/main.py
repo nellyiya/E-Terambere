@@ -81,6 +81,12 @@ NEW_COLUMNS = {
         ("trips_sand", "INTEGER"),
         ("trips_stones", "INTEGER"),
         ("fuel_opening", "NUMERIC(10,2)"),
+        ("rate_snapshot", "BIGINT"),
+        ("rate_source", "VARCHAR(24)"),
+    ],
+    "report_materials": [
+        ("rate_snapshot", "BIGINT"),
+        ("rate_source", "VARCHAR(24)"),
     ],
 }
 
