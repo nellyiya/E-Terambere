@@ -754,7 +754,7 @@ def list_reports(project: str | None = None, site: str | None = None, date_from:
         cond.append(or_(Report.code.ilike(like), Report.activity.ilike(like)))
     total = db.scalar(select(func.count()).select_from(Report).where(*cond)) or 0
     rows = db.execute(select(Report, Project.code, Project.name, Site.name, Supervisor.name).join(Project, Project.id == Report.project_id).join(Site, Site.id == Report.site_id)
-                      .outerjoin(Supervisor, Supervisor.id == Report.supervisor_id).where(*cond).order_by(*order).offset((page - 1) * size).limit(size)).all()
+                      .outerjoin(Supervisor, Supervisor.id == Report.supervisor_id).where(*cond).order_by(order).offset((page - 1) * size).limit(size)).all()
     return {"items": [dict(id=r.code, date=r.report_date, project_id=pc, project_name=pn, site=sn, supervisor=sup, activity=r.activity, status=r.status, return_note=r.return_note) for r, pc, pn, sn, sup in rows], "total": total, "page": page, "size": size}
 
 class WorkLine(BaseModel):
