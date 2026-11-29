@@ -745,11 +745,7 @@ def reset_supervisor_password(sid: int, body: ResetPasswordIn, db: Session = Dep
 @router.get("/reports")
 def list_reports(project: str | None = None, site: str | None = None, date_from: date | None = None, date_to: date | None = None, status: Literal["Pending", "Approved", "Returned"] | None = None, search: str = "", sort: Literal["asc", "desc"] = "desc", pa=Depends(page_args), db: Session = Depends(get_db)):
     page, size = pa
-    order = (
-        (Report.report_date.asc(), Report.id.asc())
-        if sort == "asc"
-        else (Report.report_date.desc(), Report.id.desc())
-    )
+    order = Report.code.asc() if sort == "asc" else Report.code.desc()
     pid, sid = scope(db, project, site)
     cond = report_filters(pid, sid, date_from, date_to)
     if status: cond.append(Report.status == status)
