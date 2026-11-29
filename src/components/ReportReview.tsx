@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Check, Download, Eye, FileText, MoreVertical, Pencil, RefreshCw, RotateCcw, Trash2, X, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, Check, Download, Eye, MoreVertical, Pencil, RefreshCw, RotateCcw, Trash2, X, type LucideIcon } from 'lucide-react'
 import ConfirmDialog from './ConfirmDialog'
 import { num } from './GroupTable'
 import { errMsg } from '../lib/api'
@@ -30,8 +30,8 @@ const savedRate = (rate?: number | null, source?: string | null, unit = '') =>
 
 const th = 'whitespace-nowrap border-b border-slate-200 px-3 py-2 text-left text-xs font-medium text-slate-500', td = 'px-3 py-3 align-top'
 const Sec = ({ t, aside, bare, children }: { t: string; aside?: React.ReactNode; bare?: boolean; children: React.ReactNode }) =>
-  <section className={bare ? 'rounded-2xl border border-slate-100 bg-white p-4' : 'rounded-2xl border border-slate-100 bg-white p-4'}>
-    <div className="mb-4 flex items-center justify-between gap-3 border-b border-slate-100 pb-3"><h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900"><span className="h-5 w-1 rounded-full bg-brand" />{t}</h3>{aside && <span className="text-xs text-slate-400">{aside}</span>}</div>
+  <section className={bare ? '' : 'border-t border-slate-100 pt-6 first:border-0 first:pt-0'}>
+    <div className="mb-3 flex items-center justify-between gap-3"><h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900"><span className="h-4 w-1 rounded-full bg-brand" />{t}</h3>{aside && <span className="text-xs text-slate-400">{aside}</span>}</div>
     {children}</section>
 const None = ({ t = 'None recorded' }: { t?: string }) => <p className="text-sm text-slate-400">{t}</p>
 const Fig = ({ k, v, unit }: { k: string; v: React.ReactNode; unit?: string }) =>
@@ -70,18 +70,20 @@ function ReportView({ code, onClose, onAction }: { code: string; onClose: () => 
   const span = d ? hrs(d.startTime, d.endTime) : null
   const matTable = (rows: typeof received) => rows.length === 0 ? <None /> : <Scroll><table className="w-full min-w-[25rem] text-sm"><thead><tr><th className={th}>Material</th><th className={th}>Quantity</th><th className={th}>Rate</th></tr></thead>
     <tbody>{rows.map((m, i) => <tr key={i} className={row}><td className={td}>{m.name}</td><td className={`${td} tnum font-medium`}>{num(m.quantity)} {m.unit}</td><td className={`${td} text-xs text-slate-600`}>{m.kind === 'received' ? savedRate(m.rateSnapshot, m.rateSource, m.unit) : 'Not costed'}</td></tr>)}</tbody></table></Scroll>
-  return (<Portal><div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 backdrop-blur-sm sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={`Report ${code}`} onClick={onClose}>
-    <div onClick={e => e.stopPropagation()} className="flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white text-left text-sm shadow-2xl sm:max-h-[92dvh] sm:max-w-5xl sm:rounded-3xl">
-      <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-100 px-6 py-5 sm:px-8">
-        <div className="flex min-w-0 items-center gap-3"><span style={{ background: "linear-gradient(145deg, #2fae9d 0%, #1c8578 52%, #0f4a43 100%)" }} className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-white shadow-md shadow-brand/30 ring-2 ring-white"><FileText size={19} /></span><div className="min-w-0"><div className="flex flex-wrap items-center gap-3"><h2 className="text-lg font-semibold text-slate-900">{code}</h2>{d && <StatusPill s={d.status} />}</div>
-          {d && <p className="mt-0.5 line-clamp-1 break-words text-sm capitalize text-slate-500">{d.projectName.toLowerCase()}{d.site ? ` · ${d.site}` : ''}</p>}</div></div>
-        <button onClick={onClose} aria-label="Close" className="grid h-8 w-8 shrink-0 place-items-center rounded-full p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-700"><X size={18} /></button></div>
+  return (<Portal><div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-sm sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={`Report ${code}`} onClick={onClose}>
+    <div onClick={e => e.stopPropagation()} className="flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-white text-left text-sm shadow-xl sm:max-h-[92dvh] sm:max-w-5xl sm:rounded-2xl">
+      <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 px-6 py-4 sm:px-8">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-3"><h2 className="text-lg font-semibold text-slate-900">{code}</h2>{d && <StatusPill s={d.status} />}</div>
+          {d && <p className="mt-0.5 line-clamp-1 break-words text-sm capitalize text-slate-500">{d.projectName.toLowerCase()}{d.site ? ` · ${d.site}` : ''}</p>}
+        </div>
+        <button onClick={onClose} aria-label="Close" className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><X size={18} /></button></div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8">
         {rep.isLoading ? <div className="space-y-4">{[0, 1, 2].map(i => <div key={i} className="h-16 animate-pulse rounded-xl bg-slate-100" />)}</div> : rep.error || !d ? <p className="rounded-xl bg-red-50 p-4 text-red-700">{errMsg(rep.error)}</p> : <div className="flex flex-col gap-6">
           {d.status === 'Returned' && d.returnNote && <div className="flex gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-red-800"><AlertTriangle size={18} className="mt-0.5 shrink-0" /><p><b>Returned for correction</b><span className="mt-0.5 block">{d.returnNote}</span></p></div>}
 
-          <div className="rounded-2xl border border-brand/10 bg-brand/5 px-5 py-5">
+          <div className="rounded-xl bg-brand/5 px-5 py-5">
             <div className="grid grid-cols-2 gap-5 sm:grid-cols-4"><Fig k="Workers on site" v={headcount} /><Fig k="Labour cost" v={num(labour)} unit="RWF" /><Fig k="Machine hours" v={num(machineHrs)} unit="h" /><Fig k="Fuel used" v={num(fuelUsed)} unit="L" /></div>
           </div>
 
@@ -134,11 +136,11 @@ function ReportView({ code, onClose, onAction }: { code: string; onClose: () => 
         </div>}
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-100 bg-white px-6 py-4 sm:px-8">
-        <button onClick={onClose} className="rounded-full border border-slate-200 px-5 py-2.5 text-sm text-slate-700 transition hover:bg-slate-50">Close</button>
-        {onAction && d && d.status !== 'Returned' && <button onClick={() => onAction('return')} className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-5 py-2.5 text-sm text-slate-700 transition hover:bg-slate-50"><RotateCcw size={15} />Return for correction</button>}
-        {onAction && d?.status === 'Returned' && <button onClick={() => onAction('resubmit')} className="inline-flex items-center gap-1.5 rounded-full bg-brand px-6 py-2.5 text-sm font-medium text-white shadow-sm transition hover:opacity-90"><RefreshCw size={15} />Resubmit</button>}
-        {onAction && d?.status === 'Pending' && <button onClick={() => onAction('approve')} className="inline-flex items-center gap-1.5 rounded-full bg-brand px-6 py-2.5 text-sm font-medium text-white shadow-sm transition hover:opacity-90"><Check size={15} />Approve</button>}</div>
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-white px-6 py-3 sm:px-8">
+        <button onClick={onClose} className="rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-700 transition hover:bg-slate-50">Close</button>
+        {onAction && d && d.status !== 'Returned' && <button onClick={() => onAction('return')} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-700 transition hover:bg-slate-50"><RotateCcw size={15} />Return for correction</button>}
+        {onAction && d?.status === 'Returned' && <button onClick={() => onAction('resubmit')} className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white transition hover:opacity-90"><RefreshCw size={15} />Resubmit</button>}
+        {onAction && d?.status === 'Pending' && <button onClick={() => onAction('approve')} className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white transition hover:opacity-90"><Check size={15} />Approve</button>}</div>
     </div></div></Portal>)
 }
 
