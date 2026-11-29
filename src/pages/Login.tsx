@@ -1,4 +1,3 @@
-
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
@@ -8,7 +7,9 @@ import { getToken } from '../lib/auth'
 import { emailOk } from '../lib/password'
 import { login } from '../services/authApi'
 
-const GRAD = 'linear-gradient(145deg, #2fae9d 0%, #1c8578 52%, #0f4a43 100%)'
+// Matte dark green: flat colors, no gradients or glow
+const GREEN = '#1e4a37'
+const GREEN_HOVER = '#173b2c'
 
 export default function Login() {
   const nav = useNavigate(), qc = useQueryClient(), [sp] = useSearchParams()
@@ -28,48 +29,13 @@ export default function Login() {
   const emailErr = touched && !emailOk(email) ? 'Enter a complete email address, like name@company.com.' : ''
   const pwErr = touched && !pw ? 'Enter your password.' : ''
 
-  const field = 'mt-1 flex items-center gap-2 rounded-xl border px-3 py-2.5 transition focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20'
+  const field =
+    'mt-1.5 flex items-center gap-2.5 rounded-xl border bg-white px-3.5 py-3 transition focus-within:border-[#1e4a37] focus-within:ring-2 focus-within:ring-[#1e4a37]/10'
 
   return (
-    <div className="grid min-h-screen lg:grid-cols-2">
-      <aside className="relative hidden flex-col justify-between overflow-hidden bg-linear-to-br from-[#022b23] via-[#034337] to-[#0a5748] p-14 text-white lg:flex">
-        <style>{`
-          @keyframes sway { from { transform: translate3d(0,0,0) rotate(var(--r,0deg)) } to { transform: translate3d(18px,-14px,0) rotate(var(--r,0deg)) } }
-          .sway { animation: sway 12s ease-in-out infinite alternate }
-          @media (prefers-reduced-motion: reduce) { .sway { animation: none } }
-        `}</style>
-
-        {/* background shapes */}
-        <div aria-hidden className="pointer-events-none absolute inset-0">
-          <div className="absolute -right-32 -top-32 h-[30rem] w-[30rem] rounded-full bg-emerald-400/20 blur-3xl" />
-          <div className="absolute -bottom-40 -left-32 h-[26rem] w-[26rem] rounded-full bg-teal-300/10 blur-3xl" />
-          <div className="absolute left-[18%] top-0 h-40 w-3 rounded-full bg-white/10" />
-          <div className="absolute left-[18%] top-0 ml-6 h-40 w-3 rounded-full bg-white/10" />
-          <div className="sway absolute -right-20 top-[30%] h-64 w-64 rounded-full border-[16px] border-white/[0.07]" />
-          <div style={{ '--r': '-38deg' } as React.CSSProperties} className="sway absolute -right-24 top-[52%] h-32 w-[28rem] rounded-full bg-linear-to-r from-emerald-300/30 to-teal-200/5" />
-          <div style={{ '--r': '-38deg' } as React.CSSProperties} className="sway absolute -left-10 top-[36%] h-14 w-[16rem] rounded-full bg-white/[0.06]" />
-        </div>
-
-        {/* brand */}
-        <div className="relative z-10 flex items-center gap-3">
-          <span style={{ background: GRAD }} className="grid h-12 w-12 place-items-center rounded-full text-white shadow-lg shadow-black/20 ring-2 ring-white/80"><HardHat size={22} /></span>
-          <span className="text-lg font-semibold">E-terambere</span>
-        </div>
-
-        {/* message */}
-        <div className="relative z-10">
-          <h1 className="max-w-lg text-balance text-6xl font-bold leading-[1.05] tracking-tight">
-            Build. Manage. Grow together.
-          </h1>
-          <div className="mt-8 h-0.5 w-16 rounded-full bg-white/50" />
-          <p className="mt-6 max-w-md text-base leading-relaxed text-white/70">
-            Follow every site, report and cost of your construction projects from one clean place.
-          </p>
-          <p className="mt-12 text-xs text-white/40">E-Terambere · Workforce &amp; Project Management</p>
-        </div>
-      </aside>
-
-      <main className="grid place-items-center p-6">
+    <div className="grid min-h-screen place-items-center bg-[#f3f5f3] p-4 sm:p-8">
+      <div className="rise grid w-full max-w-4xl overflow-hidden rounded-3xl bg-white shadow-xl shadow-black/5 ring-1 ring-black/5 md:grid-cols-[1.05fr_1fr]">
+        {/* ── Form side ── */}
         <form
           noValidate
           onSubmit={e => {
@@ -77,43 +43,25 @@ export default function Login() {
             setTouched(true)
             if (emailOk(email) && pw) m.mutate()
           }}
-          className="rise w-full max-w-sm"
+          className="flex flex-col justify-center px-7 py-10 sm:px-12 sm:py-14"
         >
-          {/* Premium Welcome Header */}
-          <div className="relative mb-8 overflow-hidden rounded-2xl bg-linear-to-br from-[#034337] to-[#0a5748] px-7 py-7 text-white shadow-lg">
-            <div className="absolute -right-12 -top-14 h-40 w-40 rounded-full bg-white/10" />
-            <div className="absolute -bottom-16 right-16 h-32 w-32 rounded-full bg-white/5" />
-
-            <div className="relative">
-              <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
-                <span className="text-[10px] font-semibold tracking-[0.18em] text-white/90">
-                  ADMINISTRATOR PORTAL
-                </span>
-              </div>
-
-              <h2 className="text-3xl font-bold tracking-tight">
-                Welcome back
-              </h2>
-
-              <p className="mt-2 text-sm leading-relaxed text-white/75">
-                Sign in to access your project management dashboard.
-              </p>
-
-              <div className="mt-5 h-1 w-12 rounded-full bg-emerald-300/80" />
-            </div>
+          <div className="mb-9 flex items-center gap-3">
+            <span style={{ background: GREEN }} className="grid h-11 w-11 place-items-center rounded-full text-white">
+              <HardHat size={20} />
+            </span>
+            <span className="text-lg font-semibold text-[#1e4a37]">E-terambere</span>
           </div>
 
+          <h1 className="text-3xl font-bold tracking-tight text-slate-900">Welcome back</h1>
+          <p className="mt-1.5 text-sm text-slate-500">Sign in to your administrator account.</p>
+
           {sp.get('expired') && (
-            <p
-              role="status"
-              className="mb-5 rounded-xl bg-amber-100 p-3 text-sm text-amber-700"
-            >
+            <p role="status" className="mt-6 rounded-xl bg-amber-100 p-3 text-sm text-amber-700">
               Your session ended. Please sign in again.
             </p>
           )}
 
-          <label className="block text-sm font-medium text-slate-700">
+          <label className="mt-8 block text-sm font-medium text-slate-700">
             Email
             <div className={`${field} ${emailErr ? 'border-red-400' : 'border-slate-200'}`}>
               <Mail size={16} className="text-slate-400" />
@@ -124,12 +72,10 @@ export default function Login() {
                 value={email}
                 onChange={e => setEmail(e.target.value)}
                 placeholder="name@company.com"
-                className="w-full bg-transparent text-sm font-normal outline-none"
+                className="w-full bg-transparent text-sm font-normal outline-none placeholder:text-slate-400"
               />
             </div>
-            {emailErr && (
-              <p className="mt-1 text-xs text-red-600">{emailErr}</p>
-            )}
+            {emailErr && <p className="mt-1 text-xs text-red-600">{emailErr}</p>}
           </label>
 
           <label className="mt-5 block text-sm font-medium text-slate-700">
@@ -141,43 +87,38 @@ export default function Login() {
                 autoComplete="current-password"
                 value={pw}
                 onChange={e => setPw(e.target.value)}
-                className="w-full bg-transparent text-sm font-normal outline-none"
+                placeholder="Enter your password"
+                className="w-full bg-transparent text-sm font-normal outline-none placeholder:text-slate-400"
               />
               <button
                 type="button"
                 onClick={() => setShow(!show)}
                 aria-label={show ? 'Hide password' : 'Show password'}
                 aria-pressed={show}
-                className="text-slate-400 hover:text-brand"
+                className="text-slate-400 transition hover:text-[#1e4a37]"
               >
                 {show ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             </div>
-            {pwErr && (
-              <p className="mt-1 text-xs text-red-600">{pwErr}</p>
-            )}
+            {pwErr && <p className="mt-1 text-xs text-red-600">{pwErr}</p>}
           </label>
 
           {m.error && (
-            <p
-              role="alert"
-              className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-700"
-            >
+            <p role="alert" className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-700">
               {errMsg(m.error)}
             </p>
           )}
 
-          {/* Sign In Button */}
           <button
             disabled={m.isPending}
-            className="mt-7 group flex w-full items-center justify-center gap-3 rounded-xl bg-linear-to-r from-[#034337] to-[#0a5748] py-3.5 text-sm font-semibold text-white shadow-md transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg active:translate-y-0 disabled:opacity-60"
+            style={{ background: GREEN }}
+            onMouseEnter={e => (e.currentTarget.style.background = GREEN_HOVER)}
+            onMouseLeave={e => (e.currentTarget.style.background = GREEN)}
+            className="group mt-8 flex w-full items-center justify-center gap-2.5 rounded-xl py-3.5 text-sm font-semibold text-white transition-colors duration-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1e4a37]/25 disabled:opacity-60"
           >
             <span>{m.isPending ? 'Signing in…' : 'Sign in'}</span>
             {!m.isPending && (
-              <ArrowRight
-                size={18}
-                className="transition-transform duration-200 group-hover:translate-x-1"
-              />
+              <ArrowRight size={18} className="transition-transform duration-200 group-hover:translate-x-1" />
             )}
           </button>
 
@@ -185,7 +126,30 @@ export default function Login() {
             Forgot your password? Contact your system administrator.
           </p>
         </form>
-      </main>
+
+        {/* ── Dark green panel (hidden on mobile) ── */}
+        <aside
+          style={{ background: GREEN }}
+          className="relative hidden flex-col items-center justify-center overflow-hidden px-10 text-center text-white md:flex"
+        >
+          {/* subtle matte shapes */}
+          <div aria-hidden className="absolute -right-24 -top-24 h-72 w-72 rounded-full border-[28px] border-white/[0.05]" />
+          <div aria-hidden className="absolute -bottom-28 -left-20 h-80 w-80 rounded-full bg-white/[0.04]" />
+
+          <div className="relative">
+            <span className="mx-auto mb-6 grid h-16 w-16 place-items-center rounded-2xl bg-white/10">
+              <HardHat size={30} />
+            </span>
+            <h2 className="text-3xl font-bold leading-tight tracking-tight">
+              Build. Manage.<br />Grow together.
+            </h2>
+            <div className="mx-auto mt-5 h-0.5 w-12 rounded-full bg-white/40" />
+            <p className="mx-auto mt-5 max-w-[16rem] text-sm leading-relaxed text-white/70">
+              Follow every site, report and cost of your construction projects in one place.
+            </p>
+          </div>
+        </aside>
+      </div>
     </div>
   )
 }

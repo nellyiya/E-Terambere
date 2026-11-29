@@ -1,4 +1,4 @@
-from datetime import date, datetime
+﻿from datetime import date, datetime
 from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, LargeBinary, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .db import Base
@@ -12,6 +12,8 @@ class Supervisor(Base):
     phone: Mapped[str] = mapped_column(String(30))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     password_hash: Mapped[str | None] = mapped_column(String(300), nullable=True)  # for the future login; never returned by the API
+
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 class ProjectSupervisor(Base):
     __tablename__ = "project_supervisors"
@@ -56,6 +58,8 @@ class BoqItem(Base):  # the project's bill of quantities, entered by Admin
     __table_args__ = (UniqueConstraint("project_id", "item_no"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    section_id: Mapped[int | None] = mapped_column(ForeignKey("boq_sections.id", ondelete="SET NULL"), nullable=True, index=True)
+    subsection_id: Mapped[int | None] = mapped_column(ForeignKey("boq_subsections.id", ondelete="SET NULL"), nullable=True, index=True)
     item_no: Mapped[int]
     description: Mapped[str] = mapped_column(String(200))
     unit: Mapped[str] = mapped_column(String(20))
@@ -225,3 +229,38 @@ class ReportPhoto(Base):  # site progress photos uploaded from the mobile app
     # deploy/restart. Deferred, so listing reports never loads the image bytes.
     content_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
     data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True, deferred=True)
+
+class BoqSection(Base):
+    __tablename__ = "boq_sections"
+    __table_args__ = (UniqueConstraint("project_id", "sort_order"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sort_order: Mapped[int] = mapped_column(default=1)
+
+    subsections: Mapped[list["BoqSubsection"]] = relationship(cascade="all, delete-orphan", order_by="BoqSubsection.sort_order")
+
+
+class BoqSubsection(Base):
+    __tablename__ = "boq_subsections"
+    __table_args__ = (UniqueConstraint("section_id", "sort_order"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    section_id: Mapped[int] = mapped_column(ForeignKey("boq_sections.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sort_order: Mapped[int] = mapped_column(default=1)
+
+
+class BoqVerifiedProgress(Base):
+    __tablename__ = "boq_verified_progress"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    boq_item_id: Mapped[int] = mapped_column(ForeignKey("boq_items.id", ondelete="CASCADE"), index=True)
+    verified_quantity: Mapped[float] = mapped_column(Numeric(14, 2))
+    verification_date: Mapped[date] = mapped_column(Date, index=True)
+    verified_by: Mapped[str] = mapped_column(String(160))
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

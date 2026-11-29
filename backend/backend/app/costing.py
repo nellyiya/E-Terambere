@@ -27,6 +27,19 @@ def norm(s: str) -> str:  # "Excavator 320 (RAH993U)" and "Excavator320 RAH 993U
 def mkey(name: str, unit: str) -> str:
     return f"{norm(name)}|{unit.strip().lower()}"
 
+def require_approved_report(db: Session, project_id: int) -> None:
+    approved_report_id = db.scalar(
+        select(Report.id).where(
+            Report.project_id == project_id,
+            Report.status == APPROVED
+        ).limit(1)
+    )
+    if approved_report_id is None:
+        raise HTTPException(
+            409,
+            "At least one daily report for this project must be approved before adding or editing costs."
+        )
+
 # ---- time periods (decided here, on the server, from the real calendar)
 PeriodKey = Literal["all", "this_week", "this_month", "last_month", "last_2_months", "custom"]
 

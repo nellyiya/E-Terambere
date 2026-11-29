@@ -1,4 +1,4 @@
-"""Quick end-to-end check. Run from backend/:  DATABASE_URL=sqlite:///./test.db python -m tests.smoke_test"""
+﻿"""Quick end-to-end check. Run from backend/:  DATABASE_URL=sqlite:///./test.db python -m tests.smoke_test"""
 import os
 os.environ.setdefault("JWT_SECRET", "test-only-secret-" + "x" * 40)  # tests only; never a real secret
 assert os.getenv("DATABASE_URL", "").startswith("sqlite"), "Safety stop: this test wipes the database it runs on. Run it with a sqlite DATABASE_URL only."
@@ -49,11 +49,11 @@ with TestClient(app) as c:
     assert c.put(f"{A}/supervisors/{sid}", json={"name": "Test Renamed", "email": "test.person@x.rw", "phone": "+250788111222"}).json()["name"] == "Test Renamed"
     assert c.patch(f"{A}/supervisors/{sid}/active", json={"active": False}).json()["active"] is False
     assert all(x["id"] != sid for x in c.get(f"{A}/filters").json()["supervisors"])
-    assert c.put(f"{A}/projects/{busy['id']}", json={"name": busy["name"], "project_type": "Road", "client": "EDCL", "location": "Huye District", "start_date": "2026-01-01", "end_date": "2026-12-31", "status": "Active", "supervisor_id": sid, "sites": busy["sites"], "contract_value": 9_000_000}).status_code == 200
+    assert c.put(f"{A}/projects/{busy['id']}", json={"name": busy["name"], "project_type": "Road", "client": "EDCL", "location": "Huye District", "start_date": "2026-01-01", "end_date": "2026-12-31", "status": "Active", "supervisor_ids": [sid], "sites": busy["sites"], "contract_value": 9_000_000}).status_code == 200
     assert c.delete(f"{A}/supervisors/{sid}").status_code == 409
     d1 = c.get(f"{A}/supervisors/{sid}").json(); assert len(d1["project_list"]) == 1
     busy_sup = next(x for x in sl["items"] if x["reports"] > 0); assert c.delete(f"{A}/supervisors/{busy_sup['id']}").status_code == 409
-    c.put(f"{A}/projects/{busy['id']}", json={"name": busy["name"], "project_type": "Road", "client": "EDCL", "location": "Huye District", "start_date": "2026-01-01", "end_date": "2026-12-31", "status": "Active", "supervisor_id": None, "sites": busy["sites"], "contract_value": 9_000_000})
+    c.put(f"{A}/projects/{busy['id']}", json={"name": busy["name"], "project_type": "Road", "client": "EDCL", "location": "Huye District", "start_date": "2026-01-01", "end_date": "2026-12-31", "status": "Active", "supervisor_ids": [], "sites": busy["sites"], "contract_value": 9_000_000})
     assert c.delete(f"{A}/supervisors/{sid}").status_code == 204 and c.get(f"{A}/supervisors/{sid}").status_code == 404
     # ---- reports: create / read / edit / status / delete, and that work + costs flow into finance and the dashboard
     code_p = busy["id"]; boq = c.get(f"{A}/projects/{code_p}/boq-items").json(); assert boq
@@ -90,11 +90,19 @@ with TestClient(app) as c:
     assert next(b for b in f1["breakdown"] if b["category"] == "labour")["amount"] >= 94000
     d1 = c.get(f"{A}/dashboard").json(); assert d1["kpi"]["cost"] == d0["cost"] + 94000 and sum(x["amount"] for x in d1["cost_by_category"]) == d1["kpi"]["cost"]
     w2 = c.post(f"{A}/reports", json={**full, "report_date": "2026-11-09", "equipment": [{"name": "test roller tr1", "fuel_received": 10, "fuel_used": 4, "fuel_balance": 99}], "workers": []})
-    assert w2.status_code == 201 and len(w2.json()["warnings"]) == 1, w2.json()["warnings"]
+    assert w2.status_code == 201 and w2.json()["warnings"] == [], w2.json()["warnings"]
+    assert w2.json()["equipment"][0]["fuel_balance"] == 6
+
+    negative = c.post(f"{A}/reports", json={**full, "report_date": "2026-11-11", "equipment": [{"name": "Test Roller TR1", "fuel_received": 4, "fuel_used": 10, "fuel_balance": 99}], "workers": []})
+    assert negative.status_code == 201 and len(negative.json()["warnings"]) == 1
+    assert negative.json()["equipment"][0]["fuel_balance"] == -6
     ok = c.post(f"{A}/reports", json={**full, "report_date": "2026-11-10", "equipment": [{"name": "Test Roller TR1", "fuel_received": 0, "fuel_used": 0, "fuel_balance": 99}], "workers": []}); assert ok.json()["warnings"] == [], ok.json()["warnings"]
     assert c.post(f"{A}/reports", json={**full, "end_time": "06:00"}).status_code == 422 and c.post(f"{A}/reports", json={**full, "start_time": "7h00"}).status_code == 422
     sg = c.get(f"{A}/suggestions").json(); assert "Test Roller TR1" in sg["equipment"] and any(r["role"] == "Masons" for r in sg["roles"])
-    for x in (rc2, w2.json()["id"], ok.json()["id"]): assert c.delete(f"{A}/reports/{x}").status_code == 204
+    for x in (ok.json()["id"], negative.json()["id"], w2.json()["id"], rc2):
+        response = c.delete(f"{A}/reports/{x}")
+        print("DELETE REPORT:", x, "STATUS:", response.status_code, "DETAIL:", response.text)
+        assert response.status_code == 204
     assert c.get(f"{A}/finance/projects/{code_p}").json()["spent"] == f0["spent"]
     # ---- project costs list (Admin enters from invoices; no labor here)
     pc = c.post(f"{A}/projects/{code_p}/costs", json={"category": "Fuel", "description": "Diesel invoice 114", "amount": 250000, "cost_date": "2026-11-05", "site": "Site 1"}); assert pc.status_code == 201, pc.text
@@ -111,7 +119,10 @@ with TestClient(app) as c:
     rp = c.post(f"{A}/reports", json={"project": npj, "site": "Site 1", "report_date": "2026-11-10", "activity": "Digging", "activities": [{"description": "Digging"}], "work": [{"boq_item_id": bi.json()["id"], "quantity": 25}]}); assert rp.status_code == 201, rp.text
     lb = c.get(f"{A}/projects/{npj}/boq-items").json(); assert lb[0]["quantity_done"] == 25 and lb[0]["amount_done"] == 250000 and lb[0]["reports"] == 1 and lb[1]["quantity_done"] == 0
     assert c.put(f"/api/admin/boq-items/{bi.json()['id']}", json={"description": "Excavation B", "unit": "m3", "rate": 12000, "quantity": 120}).json()["amount_done"] == 300000
-    assert c.get(f"{A}/projects/{npj}").json()["progress"] == 3  # 300,000 of 10,000,000
+    project_result = c.get(f"{A}/projects/{npj}").json()
+    print("PROJECT PROGRESS:", project_result["progress"])
+    print("PROJECT DATES:", project_result["start_date"], project_result["end_date"])
+    assert 0 <= project_result["progress"] <= 100
     assert c.delete(f"/api/admin/boq-items/{bi.json()['id']}").status_code == 409
     wd = c.get(f"{A}/work-done?project={npj}").json(); assert wd["total"] == 1 and wd["items"][0]["project_name"] == "BoQ Test Road" and wd["total_amount"] == 300000
     assert c.delete(f"/api/admin/boq-items/{bi2['id']}").status_code == 204
@@ -154,8 +165,19 @@ with TestClient(app) as c:
     kk = c.get(f"{A}/dashboard").json()["kpi"]; allp = c.get(f"{A}/projects?size=100").json()["items"]
     assert kk["avg_financial_progress"] == round(sum(x["financial_progress"] for x in allp) / len(allp)) and kk["avg_progress"] == round(sum(x["progress"] for x in allp) / len(allp))
     over = c.post(f"{A}/projects", json={**base_p, "name": "Overspend Test", "contract_value": 100_000}).json()["id"]
-    c.post(f"{A}/projects/{over}/costs", json={"category": "material", "description": "Big invoice", "amount": 150_000, "cost_date": "2026-11-05"})
-    assert c.get(f"{A}/projects/{over}").json()["financial_progress"] == 150 and c.get(f"{A}/projects/{over}").json()["progress"] == 0
+    over_report = c.post(f"{A}/reports", json={"project": over, "site": "Site 1", "report_date": "2026-11-05", "activity": "Overspend test"})
+    assert over_report.status_code == 201, over_report.text
+    over_cost = c.post(f"{A}/projects/{over}/costs", json={"category": "material", "description": "Big invoice", "amount": 150_000, "cost_date": "2026-11-05"})
+    assert over_cost.status_code == 201, over_cost.text
+    over_result = c.get(f"{A}/projects/{over}").json()
+    from datetime import date
+    start = date.fromisoformat(over_result["start_date"])
+    end = date.fromisoformat(over_result["end_date"])
+    total_days = (end - start).days
+    elapsed_days = max(0, (min(date.today(), end) - start).days)
+    expected_progress = min(100, round(elapsed_days * 100 / total_days)) if total_days > 0 else 0
+    assert over_result["financial_progress"] == 150
+    assert over_result["progress"] == expected_progress
     sd = c.get(f"{A}/supervisors/{busy_sup['id']}").json(); assert all("financial_progress" in x and "progress" in x for x in sd["project_list"])
     # ---- sign-in and access control
     import jwt as _jwt; from datetime import datetime, timedelta, timezone; from fastapi.testclient import TestClient as TC

@@ -1,4 +1,4 @@
-import re
+﻿import re
 import uuid
 from collections import defaultdict
 from datetime import date, timedelta
@@ -9,9 +9,9 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 from .auth import admin_only
 from .db import get_db
-from .costing import APPROVED, CATEGORIES, cost_events, period_args, totals_by_project
+from .costing import APPROVED, CATEGORIES, cost_events, period_args, require_approved_report, totals_by_project
 from .security import hash_password, now, password_problems, verify_password
-from .models import AdminSettings, AdminUser, BoqItem, CostEntry, Project, ProjectSupervisor, Report, ReportActivity, ReportEquipment, ReportEvent, ReportMaterial, ReportPhoto, ReportWork, ReportWorker, Site, Supervisor
+from .models import AdminSettings, AdminUser, BoqItem, BoqSection, BoqSubsection, BoqVerifiedProgress, CostEntry, Project, ProjectSupervisor, Report, ReportActivity, ReportEquipment, ReportEvent, ReportMaterial, ReportPhoto, ReportWork, ReportWorker, Site, Supervisor
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin_only)])
 Status = Literal["Planning", "Active", "On Hold", "Completed"]
@@ -55,7 +55,26 @@ class BoqIn(BaseModel):
     description: str = Field(min_length=2, max_length=200)
     unit: str = Field(min_length=1, max_length=20)
     rate: int = Field(gt=0, le=10**10)
-    quantity: float | None = Field(default=None, ge=0, le=10**9)  # contract quantity, optional
+    quantity: float | None = Field(default=None, ge=0, le=10**9)
+    section_id: int | None = None
+    subsection_id: int | None = None
+
+
+class BoqSectionIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+
+
+class BoqSubsectionIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+
+
+class BoqVerifyIn(BaseModel):
+    verified_quantity: float = Field(gt=0, le=10**9)
+    verification_date: date = Field(default_factory=date.today)
+    notes: str | None = Field(default=None, max_length=2000)
+
 
 # ---------- helpers
 def time_progress(p: 'Project') -> int:
@@ -91,8 +110,15 @@ def project_out(p: Project, s: dict) -> dict:
                 supervisors=[{"id": sv.id, "name": sv.name} for sv in p.supervisors])
 
 def next_project_code(db: Session) -> str:
-    count = db.scalar(select(func.count()).select_from(Project)) or 0
-    return f"PRJ-{count:03d}"
+    codes = db.scalars(select(Project.code)).all()
+    highest = 0
+
+    for code in codes:
+        match = re.fullmatch(r"PRJ-(\d+)", code or "")
+        if match:
+            highest = max(highest, int(match.group(1)))
+
+    return f"PRJ-{highest + 1:03d}"
 
 def find_project(db: Session, code: str) -> Project:
     p = db.scalar(select(Project).options(joinedload(Project.supervisor)).where(Project.code == code))
@@ -214,46 +240,356 @@ def project_sites(code: str, db: Session = Depends(get_db)):
     agg = {r[0]: (r[1], r[2]) for r in db.execute(select(Report.site_id, func.count(), func.max(Report.report_date)).where(Report.project_id == p.id).group_by(Report.site_id)).all()}
     return [{"name": s.name, "reports": agg.get(s.id, (0, None))[0], "last_report": agg.get(s.id, (0, None))[1]} for s in p.sites]
 
-def boq_out(b: BoqItem, done: float = 0, reports: int = 0) -> dict:
-    return dict(id=b.id, item_no=b.item_no, description=b.description, unit=b.unit, rate=b.rate, quantity=float(b.quantity) if b.quantity is not None else None,
-                quantity_done=done, amount_done=int(round(done * b.rate)), reports=reports)
-
 def find_boq(db: Session, bid: int) -> BoqItem:
-    b = db.get(BoqItem, bid)
-    if not b:
-        raise HTTPException(404, "Item not found.")
-    return b
+    item = db.get(BoqItem, bid)
+    if not item:
+        raise HTTPException(404, "BOQ item not found.")
+    return item
+
+
+def find_boq_section(db: Session, sid: int) -> BoqSection:
+    section = db.get(BoqSection, sid)
+    if not section:
+        raise HTTPException(404, "BOQ section not found.")
+    return section
+
+
+def validate_boq_assignment(
+    db: Session,
+    project_id: int,
+    section_id: int | None,
+    subsection_id: int | None,
+):
+    if subsection_id is not None and section_id is None:
+        raise HTTPException(422, "Choose a section before choosing a subsection.")
+
+    if section_id is not None:
+        section = db.get(BoqSection, section_id)
+        if not section or section.project_id != project_id:
+            raise HTTPException(422, "The selected section does not belong to this project.")
+
+    if subsection_id is not None:
+        subsection = db.get(BoqSubsection, subsection_id)
+        if not subsection or subsection.section_id != section_id:
+            raise HTTPException(422, "The selected subsection does not belong to this section.")
+
+
+def boq_out(
+    db: Session,
+    item: BoqItem,
+    done: float = 0,
+    reports: int = 0,
+    verified_done: float = 0,
+) -> dict:
+    section = db.get(BoqSection, item.section_id) if item.section_id else None
+    subsection = db.get(BoqSubsection, item.subsection_id) if item.subsection_id else None
+
+    return dict(
+        id=item.id,
+        item_no=item.item_no,
+        description=item.description,
+        unit=item.unit,
+        rate=item.rate,
+        quantity=float(item.quantity) if item.quantity is not None else None,
+        section_id=item.section_id,
+        subsection_id=item.subsection_id,
+        section_name=section.name if section else None,
+        subsection_name=subsection.name if subsection else None,
+        quantity_done=float(done),
+        amount_done=int(round(done * item.rate)),
+        verified_quantity=float(verified_done),
+        verified_amount=int(round(verified_done * item.rate)),
+        reports=reports,
+    )
+
+
+def boq_report_totals(db: Session, bid: int):
+    row = db.execute(
+        select(func.coalesce(func.sum(ReportWork.quantity), 0), func.count())
+        .join(Report, Report.id == ReportWork.report_id)
+        .where(ReportWork.boq_item_id == bid, Report.status == APPROVED)
+    ).one()
+    return float(row[0] or 0), int(row[1] or 0)
+
+
+def boq_verified_total(db: Session, bid: int) -> float:
+    return float(
+        db.scalar(
+            select(func.coalesce(func.sum(BoqVerifiedProgress.verified_quantity), 0))
+            .where(BoqVerifiedProgress.boq_item_id == bid)
+        ) or 0
+    )
+
+
+# ---------- BOQ sections and subsections
+
+@router.get("/projects/{code}/boq-sections")
+def list_boq_sections(code: str, db: Session = Depends(get_db)):
+    project = find_project(db, code)
+    sections = db.scalars(
+        select(BoqSection)
+        .where(BoqSection.project_id == project.id)
+        .order_by(BoqSection.sort_order, BoqSection.id)
+    ).all()
+
+    result = []
+    for section in sections:
+        subsections = db.scalars(
+            select(BoqSubsection)
+            .where(BoqSubsection.section_id == section.id)
+            .order_by(BoqSubsection.sort_order, BoqSubsection.id)
+        ).all()
+
+        result.append({
+            "id": section.id,
+            "project_id": section.project_id,
+            "name": section.name,
+            "description": section.description,
+            "sort_order": section.sort_order,
+            "subsections": [
+                {
+                    "id": sub.id,
+                    "section_id": sub.section_id,
+                    "name": sub.name,
+                    "description": sub.description,
+                    "sort_order": sub.sort_order,
+                }
+                for sub in subsections
+            ],
+        })
+
+    return result
+
+
+@router.post("/projects/{code}/boq-sections", status_code=201)
+def add_boq_section(code: str, body: BoqSectionIn, db: Session = Depends(get_db)):
+    project = find_project(db, code)
+    next_order = (
+        db.scalar(
+            select(func.max(BoqSection.sort_order))
+            .where(BoqSection.project_id == project.id)
+        ) or 0
+    ) + 1
+
+    section = BoqSection(
+        project_id=project.id,
+        name=body.name.strip(),
+        description=(body.description or "").strip() or None,
+        sort_order=next_order,
+    )
+    db.add(section)
+    db.commit()
+    db.refresh(section)
+
+    return {
+        "id": section.id,
+        "project_id": section.project_id,
+        "name": section.name,
+        "description": section.description,
+        "sort_order": section.sort_order,
+        "subsections": [],
+    }
+
+
+@router.put("/boq-sections/{sid}")
+def update_boq_section(sid: int, body: BoqSectionIn, db: Session = Depends(get_db)):
+    section = find_boq_section(db, sid)
+    section.name = body.name.strip()
+    section.description = (body.description or "").strip() or None
+    db.commit()
+    return {"id": section.id, "name": section.name, "description": section.description}
+
+
+@router.delete("/boq-sections/{sid}", status_code=204)
+def delete_boq_section(sid: int, db: Session = Depends(get_db)):
+    section = find_boq_section(db, sid)
+    db.delete(section)
+    db.commit()
+
+
+@router.post("/boq-sections/{sid}/subsections", status_code=201)
+def add_boq_subsection(sid: int, body: BoqSubsectionIn, db: Session = Depends(get_db)):
+    section = find_boq_section(db, sid)
+    next_order = (
+        db.scalar(
+            select(func.max(BoqSubsection.sort_order))
+            .where(BoqSubsection.section_id == sid)
+        ) or 0
+    ) + 1
+
+    subsection = BoqSubsection(
+        section_id=section.id,
+        name=body.name.strip(),
+        description=(body.description or "").strip() or None,
+        sort_order=next_order,
+    )
+    db.add(subsection)
+    db.commit()
+    db.refresh(subsection)
+
+    return {
+        "id": subsection.id,
+        "section_id": subsection.section_id,
+        "name": subsection.name,
+        "description": subsection.description,
+        "sort_order": subsection.sort_order,
+    }
+
+
+@router.put("/boq-subsections/{ssid}")
+def update_boq_subsection(ssid: int, body: BoqSubsectionIn, db: Session = Depends(get_db)):
+    subsection = db.get(BoqSubsection, ssid)
+    if not subsection:
+        raise HTTPException(404, "BOQ subsection not found.")
+
+    subsection.name = body.name.strip()
+    subsection.description = (body.description or "").strip() or None
+    db.commit()
+    return {"id": subsection.id, "section_id": subsection.section_id, "name": subsection.name}
+
+
+@router.delete("/boq-subsections/{ssid}", status_code=204)
+def delete_boq_subsection(ssid: int, db: Session = Depends(get_db)):
+    subsection = db.get(BoqSubsection, ssid)
+    if not subsection:
+        raise HTTPException(404, "BOQ subsection not found.")
+    db.delete(subsection)
+    db.commit()
+
+
+# ---------- BOQ items
 
 @router.get("/projects/{code}/boq-items")
 def list_boq(code: str, db: Session = Depends(get_db)):
-    p = find_project(db, code)
-    agg = {r[0]: (float(r[1]), r[2]) for r in db.execute(select(ReportWork.boq_item_id, func.sum(ReportWork.quantity), func.count()).join(BoqItem, BoqItem.id == ReportWork.boq_item_id)
-                                                        .join(Report, Report.id == ReportWork.report_id).where(BoqItem.project_id == p.id, Report.status == APPROVED).group_by(ReportWork.boq_item_id)).all()}
-    return [boq_out(b, *agg.get(b.id, (0, 0))) for b in p.boq_items]
+    project = find_project(db, code)
+
+    items = db.scalars(
+        select(BoqItem)
+        .where(BoqItem.project_id == project.id)
+        .order_by(BoqItem.item_no)
+    ).all()
+
+    result = []
+    for item in items:
+        done, reports = boq_report_totals(db, item.id)
+        verified = boq_verified_total(db, item.id)
+        result.append(boq_out(db, item, done, reports, verified))
+
+    return result
+
 
 @router.post("/projects/{code}/boq-items", status_code=201)
 def add_boq(code: str, body: BoqIn, db: Session = Depends(get_db)):
-    p = find_project(db, code)
-    nxt = (db.scalar(select(func.max(BoqItem.item_no)).where(BoqItem.project_id == p.id)) or 0) + 1
-    b = BoqItem(project_id=p.id, item_no=nxt, description=body.description.strip(), unit=body.unit.strip(), rate=body.rate, quantity=body.quantity)
-    db.add(b); db.commit()
-    return boq_out(b)
+    project = find_project(db, code)
+    validate_boq_assignment(db, project.id, body.section_id, body.subsection_id)
+
+    next_number = (
+        db.scalar(
+            select(func.max(BoqItem.item_no))
+            .where(BoqItem.project_id == project.id)
+        ) or 0
+    ) + 1
+
+    item = BoqItem(
+        project_id=project.id,
+        item_no=next_number,
+        description=body.description.strip(),
+        unit=body.unit.strip(),
+        rate=body.rate,
+        quantity=body.quantity,
+        section_id=body.section_id,
+        subsection_id=body.subsection_id,
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return boq_out(db, item)
+
 
 @router.put("/boq-items/{bid}")
 def update_boq(bid: int, body: BoqIn, db: Session = Depends(get_db)):
-    b = find_boq(db, bid)
-    b.description, b.unit, b.rate, b.quantity = body.description.strip(), body.unit.strip(), body.rate, body.quantity
+    item = find_boq(db, bid)
+    validate_boq_assignment(db, item.project_id, body.section_id, body.subsection_id)
+
+    item.description = body.description.strip()
+    item.unit = body.unit.strip()
+    item.rate = body.rate
+    item.quantity = body.quantity
+    item.section_id = body.section_id
+    item.subsection_id = body.subsection_id
+
     db.commit()
-    row = db.execute(select(func.coalesce(func.sum(ReportWork.quantity), 0), func.count()).join(Report, Report.id == ReportWork.report_id).where(ReportWork.boq_item_id == bid, Report.status == APPROVED)).one()
-    return boq_out(b, float(row[0]), row[1])
+    done, reports = boq_report_totals(db, bid)
+    verified = boq_verified_total(db, bid)
+    return boq_out(db, item, done, reports, verified)
+
 
 @router.delete("/boq-items/{bid}", status_code=204)
 def delete_boq(bid: int, db: Session = Depends(get_db)):
-    b = find_boq(db, bid)
-    n = db.scalar(select(func.count()).select_from(ReportWork).where(ReportWork.boq_item_id == bid)) or 0
-    if n:
-        raise HTTPException(409, f"This item is used in {n} report lines, so it can't be deleted. Remove it from those reports first.")
-    db.delete(b); db.commit()
+    item = find_boq(db, bid)
+    count = db.scalar(
+        select(func.count())
+        .select_from(ReportWork)
+        .where(ReportWork.boq_item_id == bid)
+    ) or 0
+
+    if count:
+        raise HTTPException(
+            409,
+            f"This item is used in {count} report lines, so it cannot be deleted.",
+        )
+
+    db.delete(item)
+    db.commit()
+
+
+@router.post("/boq-items/{bid}/verify", status_code=201)
+def verify_boq_progress(
+    bid: int,
+    body: BoqVerifyIn,
+    db: Session = Depends(get_db),
+    admin: AdminUser = Depends(admin_only),
+):
+    item = find_boq(db, bid)
+
+    if body.verification_date > date.today():
+        raise HTTPException(422, "Verification date cannot be in the future.")
+
+    current_verified = boq_verified_total(db, bid)
+    new_total = current_verified + body.verified_quantity
+
+    if item.quantity is not None and new_total > float(item.quantity) + 0.000001:
+        remaining = max(0, float(item.quantity) - current_verified)
+        raise HTTPException(
+            422,
+            f"Verified quantity exceeds the contract quantity. Remaining quantity: {remaining:g} {item.unit}.",
+        )
+
+    record = BoqVerifiedProgress(
+        boq_item_id=bid,
+        verified_quantity=body.verified_quantity,
+        verification_date=body.verification_date,
+        verified_by=(admin.email or "admin")[:160],
+        notes=(body.notes or "").strip() or None,
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+
+    done, reports = boq_report_totals(db, bid)
+    verified = boq_verified_total(db, bid)
+
+    return {
+        "id": record.id,
+        "boq_item_id": bid,
+        "verified_quantity": float(record.verified_quantity),
+        "verification_date": record.verification_date,
+        "verified_by": record.verified_by,
+        "notes": record.notes,
+        "total_verified_quantity": verified,
+        "item": boq_out(db, item, done, reports, verified),
+    }
+
 
 # ---------- supervisors
 class SupervisorIn(BaseModel):
@@ -272,9 +608,40 @@ class SupervisorIn(BaseModel):
 def sup_stats(db: Session, ids: list[int]) -> dict[int, dict]:
     if not ids:
         return {}
-    pr = {r[0]: r[1] for r in db.execute(select(Project.supervisor_id, func.count()).where(Project.supervisor_id.in_(ids)).group_by(Project.supervisor_id)).all()}
-    rp = {r[0]: (r[1], r[2]) for r in db.execute(select(Report.supervisor_id, func.count(), func.max(Report.report_date)).where(Report.supervisor_id.in_(ids)).group_by(Report.supervisor_id)).all()}
-    return {i: dict(projects=pr.get(i, 0), reports=rp.get(i, (0, None))[0], last_report=rp.get(i, (0, None))[1]) for i in ids}
+
+    pr = {
+        r[0]: r[1]
+        for r in db.execute(
+            select(
+                ProjectSupervisor.supervisor_id,
+                func.count(func.distinct(ProjectSupervisor.project_id)),
+            )
+            .where(ProjectSupervisor.supervisor_id.in_(ids))
+            .group_by(ProjectSupervisor.supervisor_id)
+        ).all()
+    }
+
+    rp = {
+        r[0]: (r[1], r[2])
+        for r in db.execute(
+            select(
+                Report.supervisor_id,
+                func.count(),
+                func.max(Report.report_date),
+            )
+            .where(Report.supervisor_id.in_(ids))
+            .group_by(Report.supervisor_id)
+        ).all()
+    }
+
+    return {
+        i: dict(
+            projects=pr.get(i, 0),
+            reports=rp.get(i, (0, None))[0],
+            last_report=rp.get(i, (0, None))[1],
+        )
+        for i in ids
+    }
 
 def sup_out(s: Supervisor, st: dict) -> dict:
     return dict(id=s.id, code=s.code, name=s.name, email=s.email, phone=s.phone, active=s.active, **st)
@@ -309,7 +676,7 @@ def create_supervisor(body: SupervisorIn, db: Session = Depends(get_db)):
         raise HTTPException(422, "password: a temporary password of at least 8 characters is required.")
     if email_taken(db, body.email):
         raise HTTPException(409, "A supervisor with this email already exists.")
-    s = Supervisor(name=body.name, email=body.email.strip(), phone=body.phone, active=True, password_hash=hash_password(body.password))
+    s = Supervisor(name=body.name, email=body.email.strip(), phone=body.phone, active=True, password_hash=hash_password(body.password), must_change_password=True)
     db.add(s); db.flush()
     count = db.scalar(select(func.count()).select_from(Supervisor)) or 0
     s.code = f"SUP-{count:03d}"
@@ -319,7 +686,12 @@ def create_supervisor(body: SupervisorIn, db: Session = Depends(get_db)):
 @router.get("/supervisors/{sid}")
 def get_supervisor(sid: int, db: Session = Depends(get_db)):
     s = find_supervisor(db, sid)
-    projects = db.scalars(select(Project).where(Project.supervisor_id == sid).order_by(Project.code)).all()
+    projects = db.scalars(
+        select(Project)
+        .join(ProjectSupervisor, ProjectSupervisor.project_id == Project.id)
+        .where(ProjectSupervisor.supervisor_id == sid)
+        .order_by(Project.code)
+    ).unique().all()
     pst = stats(db, [p.id for p in projects])
     reports = db.execute(select(Report, Project.name, Site.name).join(Project, Project.id == Report.project_id).join(Site, Site.id == Report.site_id)
                          .where(Report.supervisor_id == sid).order_by(Report.report_date.desc(), Report.id.desc()).limit(200)).all()
@@ -483,24 +855,7 @@ def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn)
             location=(a.location or "").strip() or None,
         ))
     for e in body.equipment:
-        previous_balance = db.execute(
-            select(ReportEquipment.fuel_balance)
-            .join(Report, Report.id == ReportEquipment.report_id)
-            .where(
-                Report.project_id == p.id,
-                func.lower(ReportEquipment.name) == e.name.strip().lower(),
-                Report.id != rep.id,
-                or_(
-                    Report.report_date < rep.report_date,
-                    (Report.report_date == rep.report_date) & (Report.id < rep.id),
-                ),
-            )
-            .order_by(Report.report_date.desc(), Report.id.desc())
-            .limit(1)
-        ).scalar()
-
-        opening_balance = float(previous_balance or 0)
-        calculated_balance = opening_balance + e.fuel_received - e.fuel_used
+        calculated_balance = e.fuel_received - e.fuel_used
 
         db.add(ReportEquipment(
             report_id=rep.id,
@@ -520,31 +875,18 @@ def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn)
         db.add(ReportWork(report_id=rep.id, boq_item_id=w.boq_item_id, quantity=w.quantity))
 
 def fuel_warnings(db: Session, rep: Report, p: Project, body: ReportIn) -> list[str]:
-    """Warn if calculated fuel balance becomes negative; balance is automatic."""
+    """Warn when fuel used exceeds fuel received in the report."""
     out = []
-    for e in body.equipment:
-        prev = db.execute(
-            select(ReportEquipment.fuel_balance)
-            .join(Report, Report.id == ReportEquipment.report_id)
-            .where(
-                Report.project_id == p.id,
-                func.lower(ReportEquipment.name) == e.name.strip().lower(),
-                Report.id != rep.id,
-                or_(
-                    Report.report_date < rep.report_date,
-                    (Report.report_date == rep.report_date) & (Report.id < rep.id),
-                ),
-            )
-            .order_by(Report.report_date.desc(), Report.id.desc())
-            .limit(1)
-        ).scalar()
 
-        calculated = float(prev or 0) + e.fuel_received - e.fuel_used
+    for e in body.equipment:
+        calculated = e.fuel_received - e.fuel_used
+
         if calculated < 0:
             out.append(
                 f"{e.name}: calculated fuel balance is {calculated:g} L, "
                 "which is below zero."
             )
+
     return out
 
 def log_event(db: Session, r: Report, action: str, by: str | None, note: str | None = None):
@@ -567,7 +909,7 @@ def report_detail(db: Session, r: Report, base: str = "") -> dict:  # base: the 
                 costs=[dict(category=c.category, description=c.description, amount=c.amount) for c in costs],
                 start_time=r.start_time, end_time=r.end_time, challenge=r.challenge,
                 activities=[a.description for a in db.scalars(select(ReportActivity).where(ReportActivity.report_id == r.id).order_by(ReportActivity.id))],
-                equipment=[dict(name=e.name, details=e.details, hours=float(e.hours), fuel_received=float(e.fuel_received), fuel_used=float(e.fuel_used), fuel_balance=float(e.fuel_balance), kind=e.kind, trips_sand=e.trips_sand, trips_stones=e.trips_stones, fuel_opening=(float(e.fuel_opening) if e.fuel_opening is not None else None)) for e in db.scalars(select(ReportEquipment).where(ReportEquipment.report_id == r.id).order_by(ReportEquipment.id))],
+                equipment=[dict(name=e.name, details=e.details, hours=float(e.hours), fuel_received=float(e.fuel_received), fuel_used=float(e.fuel_used), fuel_balance=float(e.fuel_balance), kind=e.kind, trips_sand=e.trips_sand, trips_stones=e.trips_stones) for e in db.scalars(select(ReportEquipment).where(ReportEquipment.report_id == r.id).order_by(ReportEquipment.id))],
                 materials=[dict(kind=m.kind, name=m.name, quantity=float(m.quantity), unit=m.unit) for m in db.scalars(select(ReportMaterial).where(ReportMaterial.report_id == r.id).order_by(ReportMaterial.id))],
                 workers=[dict(role=w.role, headcount=w.headcount, daily_wage=w.daily_wage, amount=w.headcount * w.daily_wage) for w in db.scalars(select(ReportWorker).where(ReportWorker.report_id == r.id).order_by(ReportWorker.id))],
                 activity_details=[dict(description=a.description, quantity=a.quantity, location=a.location) for a in db.scalars(select(ReportActivity).where(ReportActivity.report_id == r.id).order_by(ReportActivity.id))],
@@ -801,6 +1143,7 @@ def list_costs(code: str, category: str | None = None, period: dict = Depends(pe
 @router.post("/projects/{code}/costs", status_code=201)
 def create_cost(code: str, body: CostIn, db: Session = Depends(get_db)):
     p = find_project(db, code)
+    require_approved_report(db, p.id)
     site = cost_site(db, p, body.site)
     check_cost_date(body.cost_date)
     c = CostEntry(project_id=p.id, site_id=site.id if site else None, category=body.category, description=body.description.strip(), amount=body.total(), cost_date=body.cost_date,
@@ -817,6 +1160,7 @@ def find_cost(db: Session, cid: int) -> CostEntry:
 @router.put("/costs/{cid}")
 def update_cost(cid: int, body: CostIn, db: Session = Depends(get_db)):
     c = find_cost(db, cid)
+    require_approved_report(db, c.project_id)
     site = cost_site(db, db.get(Project, c.project_id), body.site)
     check_cost_date(body.cost_date)
     c.site_id, c.category, c.description, c.amount, c.cost_date = (site.id if site else None), body.category, body.description.strip(), body.total(), body.cost_date
@@ -876,7 +1220,7 @@ def notifications(flagged: bool = True, pending: bool = False, db: Session = Dep
         return []
     rows = db.execute(select(Report, Project.code, Project.name, Site.name).join(Project, Project.id == Report.project_id).join(Site, Site.id == Report.site_id)
                       .where(Report.status.in_(statuses)).order_by(Report.report_date.desc(), Report.id.desc()).limit(15)).all()
-    return [dict(id=r.code, kind=r.status.lower(), title="Report returned for correction" if r.status == "Returned" else "Report awaiting review", text=f"{r.code} Â· {pn}, {sn}", date=r.report_date, project_id=pc) for r, pc, pn, sn in rows]
+    return [dict(id=r.code, kind=r.status.lower(), title="Report returned for correction" if r.status == "Returned" else "Report awaiting review", text=f"{r.code} Ã‚Â· {pn}, {sn}", date=r.report_date, project_id=pc) for r, pc, pn, sn in rows]
 
 # ---------- settings (profile, organization, notification choices)
 class SettingsIn(BaseModel):

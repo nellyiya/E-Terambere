@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from .admin import fin_progress, find_project, find_report, log_event, time_progress
 from .auth import admin_only
-from .costing import APPROVED, LABELS, cost_events, mkey, norm, period_args
+from .costing import APPROVED, LABELS, cost_events, mkey, norm, period_args, require_approved_report
 from .db import get_db
 from .models import AdminUser, BoqItem, CostEntry, Project, ProjectRate, Report, ReportEquipment, ReportEvent, ReportMaterial, ReportWork, ReportWorker, Site, Subcontractor, SubcontractorCost
 from .security import now
@@ -46,7 +46,7 @@ def equipment_groups(db: Session, pid: int, a, b) -> list[dict]:
     out = []
     for k, x in sorted(g.items(), key=lambda kv: kv[1]["name"].lower()):
         rate = rates.get(k); amount = sum(r["amount"] for r in x["records"]) if rate else None
-        out.append(dict(key=k, name=x["name"], days_used=len(x["dates"]), reports=len(x["reports"]), hours=round(x["hours"], 2), trips=x["trips"], fuel_received=round(x["fr"], 2), fuel_used=round(x["fu"], 2), fuel_balance=x["fb"],
+        out.append(dict(key=k, name=x["name"], days_used=len(x["dates"]), reports=len(x["reports"]), hours=round(x["hours"], 2), trips=x["trips"], fuel_received=round(x["fr"], 2), fuel_used=round(x["fu"], 2), fuel_balance=round(x["fr"] - x["fu"], 2),
                         rate=rate.rate if rate else None, rate_id=rate.id if rate else None, amount=amount,
                         calc=f"{fmt(x['hours'])} hours × {rate.rate:,} RWF per hour = {amount:,} RWF" if rate else "No hire rate has been recorded for this machine, so no amount is calculated. Hours, trips and fuel are still tracked.",
                         records=x["records"]))
@@ -264,7 +264,7 @@ def apply_sub_cost(c: SubcontractorCost, b: SubCostIn):
 
 @router.post("/subcontractors/{sid}/costs", status_code=201)
 def add_sub_cost(sid: int, body: SubCostIn, db: Session = Depends(get_db)):
-    s = find_sub(db, sid); check_date(body.cost_date)
+    s = find_sub(db, sid); require_approved_report(db, s.project_id); check_date(body.cost_date)
     c = SubcontractorCost(subcontractor_id=s.id); apply_sub_cost(c, body); db.add(c); db.commit()
     return sub_row(c)
 
@@ -276,7 +276,10 @@ def find_sub_cost(db: Session, cid: int) -> SubcontractorCost:
 
 @router.put("/subcontractor-costs/{cid}")
 def edit_sub_cost(cid: int, body: SubCostIn, db: Session = Depends(get_db)):
-    c = find_sub_cost(db, cid); check_date(body.cost_date); apply_sub_cost(c, body); db.commit()
+    c = find_sub_cost(db, cid)
+    s = find_sub(db, c.subcontractor_id)
+    require_approved_report(db, s.project_id)
+    check_date(body.cost_date); apply_sub_cost(c, body); db.commit()
     return sub_row(c)
 
 @router.delete("/subcontractor-costs/{cid}", status_code=204)

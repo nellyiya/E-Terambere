@@ -1,4 +1,4 @@
-import os
+﻿import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, text
 
 from .db import Base, engine
-from . import models  # noqa: F401 (registers tables)
+from . import models  # noqa: F401 - registers all SQLAlchemy models
 from .admin import router
 from .auth import router as auth_router
 from .management import router as management_router
@@ -16,20 +16,28 @@ from .supervisor_auth import router as supervisor_router
 from .security import jwt_secret
 
 
-# Refuse to start without a proper JWT_SECRET in .env
+# Refuse to start without a proper JWT_SECRET in .env.
 jwt_secret()
 
 
-# Binary column type differs per database.
-BLOB = {"postgresql": "BYTEA", "mysql": "LONGBLOB"}.get(engine.dialect.name, "BLOB")
+# Binary column type differs between databases.
+BLOB = {
+    "postgresql": "BYTEA",
+    "mysql": "LONGBLOB",
+}.get(engine.dialect.name, "BLOB")
 
+
+# Columns introduced in later versions.
+# create_all() creates missing tables but does not add columns
+# to tables that already exist.
 NEW_COLUMNS = {
     "report_photos": [
         ("content_type", "VARCHAR(50)"),
-        ("data", BLOB)
+        ("data", BLOB),
     ],
     "supervisors": [
-        ("password_hash", "VARCHAR(300)")
+        ("password_hash", "VARCHAR(300)"),
+        ("must_change_password", "BOOLEAN NOT NULL DEFAULT FALSE"),
     ],
     "reports": [
         ("start_time", "VARCHAR(5)"),
@@ -37,16 +45,24 @@ NEW_COLUMNS = {
         ("challenge", "TEXT"),
         ("return_note", "TEXT"),
         ("reviewed_at", "TIMESTAMP"),
-        ("reviewed_by", "VARCHAR(254)")
+        ("reviewed_by", "VARCHAR(254)"),
     ],
     "cost_entries": [
         ("quantity", "NUMERIC(14,2)"),
         ("unit", "VARCHAR(20)"),
         ("rate", "BIGINT"),
-        ("notes", "TEXT")
+        ("notes", "TEXT"),
     ],
     "boq_items": [
-        ("quantity", "NUMERIC(14,2)")
+        ("quantity", "NUMERIC(14,2)"),
+        (
+            "section_id",
+            "INTEGER REFERENCES boq_sections(id) ON DELETE SET NULL",
+        ),
+        (
+            "subsection_id",
+            "INTEGER REFERENCES boq_subsections(id) ON DELETE SET NULL",
+        ),
     ],
     "projects": [
         ("project_type", "VARCHAR(80)"),
@@ -54,53 +70,114 @@ NEW_COLUMNS = {
         ("consultant", "VARCHAR(160)"),
         ("location", "VARCHAR(200)"),
         ("start_date", "DATE"),
-        ("end_date", "DATE")
+        ("end_date", "DATE"),
     ],
     "report_activities": [
         ("quantity", "VARCHAR(100)"),
-        ("location", "VARCHAR(200)")
+        ("location", "VARCHAR(200)"),
     ],
     "report_equipment": [
         ("kind", "VARCHAR(10)"),
         ("trips_sand", "INTEGER"),
         ("trips_stones", "INTEGER"),
-        ("fuel_opening", "NUMERIC(10,2)")
-    ]
+        ("fuel_opening", "NUMERIC(10,2)"),
+    ],
 }
+
+
+def migrate_subcontractor_columns():
+    """Rename older subcontractor columns without losing their data."""
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
+
+    if "subcontractors" not in tables:
+        return
+
+    columns = {
+        column["name"]
+        for column in inspector.get_columns("subcontractors")
+    }
+
+    with engine.begin() as connection:
+        if "company_name" in columns and "name" not in columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE subcontractors "
+                    "RENAME COLUMN company_name TO name"
+                )
+            )
+
+        if "scope_of_work" in columns and "scope" not in columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE subcontractors "
+                    "RENAME COLUMN scope_of_work TO scope"
+                )
+            )
 
 
 def ensure_columns():
     """
-    Add columns introduced in later versions.
-    create_all() does not add columns to existing tables.
+    Add missing columns to existing tables.
+
+    This does not drop tables or delete existing records.
+    New tables are created separately by Base.metadata.create_all().
     """
-    insp = inspect(engine)
+    migrate_subcontractor_columns()
 
-    for table, cols in NEW_COLUMNS.items():
-        have = {c["name"] for c in insp.get_columns(table)}
+    inspector = inspect(engine)
+    existing_tables = set(inspector.get_table_names())
 
-        for name, ddl in cols:
-            if name not in have:
-                with engine.begin() as connection:
-                    connection.execute(
-                        text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
-                    )
+    for table, columns in NEW_COLUMNS.items():
+
+        if table not in existing_tables:
+            raise RuntimeError(
+                f"Database migration failed: expected table "
+                f"'{table}' does not exist."
+            )
+
+        existing_columns = {
+            column["name"]
+            for column in inspector.get_columns(table)
+        }
+
+        for column_name, column_definition in columns:
+
+            if column_name in existing_columns:
+                continue
+
+            statement = (
+                f"ALTER TABLE {table} "
+                f"ADD COLUMN {column_name} {column_definition}"
+            )
+
+            with engine.begin() as connection:
+                connection.execute(text(statement))
+
+            existing_columns.add(column_name)
+
+            print(
+                f"Database migration: added "
+                f"{table}.{column_name}"
+            )
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    # Creates missing tables without deleting existing tables or records.
+    # Create any missing tables without deleting existing tables or records.
     Base.metadata.create_all(bind=engine)
 
-    # Adds missing columns where necessary.
+    # Add missing columns to existing tables.
     ensure_columns()
+
+    print("Database startup and migration checks completed.")
 
     yield
 
 
 app = FastAPI(
     title="E-Terambere Admin API",
-    lifespan=lifespan
+    lifespan=lifespan,
 )
 
 
@@ -136,16 +213,17 @@ app.include_router(supervisor_router)
 app.include_router(router)
 app.include_router(management_router)
 app.include_router(auth_router)
-app.include_router(photo_router)  # serves /uploads/reports/{name} from disk, or from the database when the file is gone
+app.include_router(photo_router)
 
 
-# Site progress photos uploaded by supervisors are served from here.
+# Ensure the report photo directory exists before mounting it.
 os.makedirs("uploads/reports", exist_ok=True)
 
+# Serve uploaded report photos.
 app.mount(
     "/uploads",
     StaticFiles(directory="uploads"),
-    name="uploads"
+    name="uploads",
 )
 
 

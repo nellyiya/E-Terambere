@@ -47,3 +47,8 @@ backend/backend/uploads/
 backend/backend/supervisors_backup.json
 # Old backend package archive
 backend/backend/tests/backend_update14.zip
+# Local backups and isolated test database
+*.bak
+backend/backend/test_management_isolated.db
+
+*.bak*

@@ -1,10 +1,10 @@
-"""
-Phase 1 – Supervisor authentication.
+﻿"""
+Phase 1 â€“ Supervisor authentication.
 
 Endpoints (all under /api/supervisor):
-  POST /login           – supervisor logs in with email + password → JWT
-  GET  /me              – returns the authenticated supervisor's profile
-  POST /change-password – supervisor changes their own password
+  POST /login           â€“ supervisor logs in with email + password â†’ JWT
+  GET  /me              â€“ returns the authenticated supervisor's profile
+  POST /change-password â€“ supervisor changes their own password
 
 Admin-side endpoint (under /api/admin, protected by admin_only):
   POST /api/admin/supervisors/{sid}/reset-password
@@ -67,7 +67,7 @@ SUPERVISOR_ISSUER = "eterambere-supervisor"
 router = APIRouter(prefix="/api/supervisor", tags=["supervisor-auth"])
 
 
-# ── legacy hash support ───────────────────────────────────────────────────────
+# â”€â”€ legacy hash support â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _verify_pbkdf2(stored: str, pw: str) -> bool:
     """Verify legacy pbkdf2$<salt_hex>$<hash_hex> hashes from the old admin.py."""
@@ -91,7 +91,7 @@ def _verify_any(stored: str | None, pw: str) -> bool:
     return False
 
 
-# ── token helpers ─────────────────────────────────────────────────────────────
+# â”€â”€ token helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _create_supervisor_token(supervisor_id: int, email: str) -> tuple[str, int]:
     minutes = token_minutes()
@@ -120,7 +120,7 @@ def _decode_supervisor_token(token: str) -> dict:
     )
 
 
-def get_current_supervisor(
+def get_authenticated_supervisor(
     authorization: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ) -> Supervisor:
@@ -147,6 +147,14 @@ def get_current_supervisor(
     return sup
 
 
+def get_current_supervisor(
+    sup: Supervisor = Depends(get_authenticated_supervisor),
+) -> Supervisor:
+    """Require supervisors to change temporary passwords before normal access."""
+    if sup.must_change_password:
+        raise HTTPException(403, "You must change your password before continuing.")
+    return sup
+
 def _token_out(sup: Supervisor) -> dict:
     token, expires_in = _create_supervisor_token(sup.id, sup.email)
     return {
@@ -159,11 +167,12 @@ def _token_out(sup: Supervisor) -> dict:
             "name": sup.name,
             "email": sup.email,
             "phone": sup.phone,
+            "must_change_password": sup.must_change_password,
         },
     }
 
 
-# ── schemas ───────────────────────────────────────────────────────────────────
+# â”€â”€ schemas â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class LoginIn(BaseModel):
     email: str = Field(max_length=160)
@@ -175,7 +184,7 @@ class ChangePasswordIn(BaseModel):
     new_password: str = Field(min_length=1, max_length=128)
 
 
-# ── helpers ───────────────────────────────────────────────────────────────────
+# â”€â”€ helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _rep_status_to_flutter(s: str | None) -> str:
     """Map DB status values to the strings the Flutter _reportStatus expects."""
@@ -269,7 +278,7 @@ class SupervisorReportIn(BaseModel):
         return self
 
 
-# ── report detail serializer ──────────────────────────────────────────────────
+# â”€â”€ report detail serializer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 # Set PUBLIC_BASE_URL (e.g. https://e-teramber.onrender.com) on the host to pin photo links.
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
@@ -398,7 +407,7 @@ def _report_detail(db: Session, r: Report, base_url: str = "") -> dict:
     }
 
 
-# ── endpoints ─────────────────────────────────────────────────────────────────
+# â”€â”€ endpoints â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 @router.post("/login")
 def supervisor_login(body: LoginIn, db: Session = Depends(get_db)):
@@ -436,7 +445,7 @@ def supervisor_me(sup: Supervisor = Depends(get_current_supervisor)):
 @router.post("/change-password")
 def supervisor_change_password(
     body: ChangePasswordIn,
-    sup: Supervisor = Depends(get_current_supervisor),
+    sup: Supervisor = Depends(get_authenticated_supervisor),
     db: Session = Depends(get_db),
 ):
     if not _verify_any(sup.password_hash, body.current_password):
@@ -447,11 +456,12 @@ def supervisor_change_password(
     if problems:
         raise HTTPException(422, "The new password needs: " + "; ".join(problems) + ".")
     sup.password_hash = hash_password(body.new_password)
+    sup.must_change_password = False
     db.commit()
     return {"detail": "Password updated."}
 
 
-# ── supervisor project / report / home-stats endpoints ────────────────────────
+# â”€â”€ supervisor project / report / home-stats endpoints â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _proj_status(s: str | None) -> str:
     """Map DB status strings to the lowercase values the Flutter ProjectStatus enum expects."""
@@ -636,7 +646,7 @@ def sync_photos(db: Session, rep: Report, refs: list[PhotoRef]) -> list[str]:
     return removed
 
 
-# ── create report ─────────────────────────────────────────────────────────────
+# â”€â”€ create report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 @router.post("/reports", status_code=201)
 def supervisor_create_report(
@@ -716,7 +726,7 @@ def supervisor_create_report(
     return _report_detail(db, r, _base(request))
 
 
-# ── get one report ────────────────────────────────────────────────────────────
+# â”€â”€ get one report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 @router.get("/reports/{code}")
 def supervisor_get_report(
@@ -732,7 +742,7 @@ def supervisor_get_report(
     return _report_detail(db, r, _base(request))
 
 
-# ── update + resubmit a report ────────────────────────────────────────────────
+# â”€â”€ update + resubmit a report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 @router.put("/reports/{code}")
 def supervisor_update_report(
@@ -812,7 +822,7 @@ def supervisor_update_report(
     return _report_detail(db, r, _base(request))
 
 
-# ── submit (confirm) a report ─────────────────────────────────────────────────
+# â”€â”€ submit (confirm) a report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 @router.post("/reports/{code}/submit")
 def supervisor_submit_report(
@@ -834,7 +844,7 @@ def supervisor_submit_report(
     return _report_detail(db, r, _base(request))
 
 
-# ── upload photo for a report ─────────────────────────────────────────────────
+# â”€â”€ upload photo for a report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 UPLOAD_DIR = "uploads/reports"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
