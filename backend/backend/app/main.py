@@ -197,6 +197,7 @@ app.add_middleware(
         "http://127.0.0.1:5174",
         "https://e-terambere.netlify.app",
         "https://e-terambereapp.netlify.app",
+        "https://e-terambere-1.onrender.com",
     ],
     allow_origin_regex=r"http://192\.168\..*",
     allow_methods=[
