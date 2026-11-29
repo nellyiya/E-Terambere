@@ -262,51 +262,6 @@ function BoqDialog({
           </label>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label className="block text-sm">
-            Section
-            <select
-              value={v.sectionId}
-              onChange={e =>
-                setV({
-                  ...v,
-                  sectionId: e.target.value,
-                  subsectionId: '',
-                })
-              }
-              className={cls}
-            >
-              <option value="">Unassigned</option>
-
-              {sections.map(section => (
-                <option key={section.id} value={section.id}>
-                  {section.name}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="block text-sm">
-            Subsection
-            <select
-              value={v.subsectionId}
-              disabled={!selectedSection}
-              onChange={e =>
-                setV({ ...v, subsectionId: e.target.value })
-              }
-              className={`${cls} disabled:bg-slate-100`}
-            >
-              <option value="">No subsection</option>
-
-              {selectedSection?.subsections.map(sub => (
-                <option key={sub.id} value={sub.id}>
-                  {sub.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
         {item && item.reports > 0 && (
           <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-700">
             This item is already used in {item.reports} report lines.
