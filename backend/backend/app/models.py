@@ -61,7 +61,7 @@ class BoqItem(Base):  # the project's bill of quantities, entered by Admin
     section_id: Mapped[int | None] = mapped_column(ForeignKey("boq_sections.id", ondelete="SET NULL"), nullable=True, index=True)
     subsection_id: Mapped[int | None] = mapped_column(ForeignKey("boq_subsections.id", ondelete="SET NULL"), nullable=True, index=True)
     item_no: Mapped[int]
-    description: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text)
     unit: Mapped[str] = mapped_column(String(20))
     rate: Mapped[int] = mapped_column(BigInteger)  # RWF per unit
     quantity: Mapped[float | None] = mapped_column(Numeric(14, 2), nullable=True)  # contract quantity (optional)

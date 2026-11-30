@@ -72,6 +72,7 @@ function BoqDialog({
   const qc = useQueryClient()
 
   const [v, setV] = useState({
+    itemNo: item ? String(item.itemNo) : '',
     description: item?.description ?? '',
     unit: item?.unit ?? '',
     rate: item ? String(item.rate) : '',
@@ -86,6 +87,10 @@ function BoqDialog({
   const quantity = v.quantity.trim() === '' ? null : Number(v.quantity)
 
   const err: Record<string, string> = {}
+
+  if (v.itemNo.trim() === '' || !Number.isInteger(Number(v.itemNo)) || Number(v.itemNo) <= 0) {
+    err.itemNo = 'Enter a positive whole item number.'
+  }
 
   if (v.description.trim().length < 2) {
     err.description = 'Enter a description of at least 2 characters.'
@@ -124,6 +129,7 @@ function BoqDialog({
   const mutation = useMutation({
     mutationFn: () => {
       const data: BoqInput = {
+        item_no: Number(v.itemNo),
         description: v.description.trim(),
         unit: v.unit.trim(),
         rate,
@@ -180,19 +186,24 @@ function BoqDialog({
           <label className="block text-sm">
             Item No
             <input
-              value={item ? String(item.itemNo) : 'Assigned automatically'}
-              readOnly
-              className={`${cls} bg-slate-50 text-slate-500`}
+              type="number"
+              min="1"
+              step="1"
+              value={v.itemNo}
+              onChange={e => setV({ ...v, itemNo: e.target.value })}
+              className={`${cls} ${border('itemNo')}`}
             />
+            <ErrorText field="itemNo" />
           </label>
 
           <label className="block text-sm">
             Item Description
-            <input
+            <textarea
               value={v.description}
               onChange={e => setV({ ...v, description: e.target.value })}
               autoFocus
-              className={`${cls} ${border('description')}`}
+              rows={3}
+              className={`${cls} ${border('description')} resize-y`}
             />
             <ErrorText field="description" />
           </label>
@@ -1120,3 +1131,7 @@ export default function ProjectBoq({ id }: { id: string }) {
     </div>
   )
 }
+
+
+
+

@@ -52,7 +52,8 @@ class ProjectIn(BaseModel):
         return self
 
 class BoqIn(BaseModel):
-    description: str = Field(min_length=2, max_length=200)
+    item_no: int = Field(gt=0)
+    description: str = Field(min_length=2)
     unit: str = Field(min_length=1, max_length=20)
     rate: int = Field(gt=0, le=10**10)
     quantity: float | None = Field(default=None, ge=0, le=10**9)

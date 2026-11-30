@@ -120,6 +120,7 @@ export const listBoqSections = async (code: string): Promise<BoqSection[]> =>
     }))
 
 export interface BoqInput {
+  item_no: number
   description: string
   unit: string
   rate: number
@@ -235,3 +236,5 @@ export const fetchAllWorkDone = async (f: Filters) => {
     }
   }
 }
+
+
