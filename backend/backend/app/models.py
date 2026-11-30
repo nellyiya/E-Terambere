@@ -1,4 +1,4 @@
-﻿from datetime import date, datetime
+from datetime import date, datetime
 from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, LargeBinary, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .db import Base
@@ -99,7 +99,7 @@ class CostEntry(Base):  # money spent: expenses, material, equipment, labor, sub
     site_id: Mapped[int | None] = mapped_column(ForeignKey("sites.id"), nullable=True)
     report_id: Mapped[int | None] = mapped_column(ForeignKey("reports.id"), nullable=True)
     category: Mapped[str] = mapped_column(String(20), index=True)
-    description: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text)
     amount: Mapped[int] = mapped_column(BigInteger)
     cost_date: Mapped[date] = mapped_column(Date, index=True)
     quantity: Mapped[float | None] = mapped_column(Numeric(14, 2), nullable=True)
@@ -204,7 +204,7 @@ class SubcontractorCost(Base):  # the dated cost records that count as spending.
     id: Mapped[int] = mapped_column(primary_key=True)
     subcontractor_id: Mapped[int] = mapped_column(ForeignKey("subcontractors.id", ondelete="CASCADE"), index=True)
     cost_date: Mapped[date] = mapped_column(Date, index=True)
-    description: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text)
     quantity: Mapped[float | None] = mapped_column(Numeric(14, 2), nullable=True)
     unit: Mapped[str | None] = mapped_column(String(20), nullable=True)
     rate: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

@@ -1,4 +1,4 @@
-﻿import re
+import re
 import uuid
 from collections import defaultdict
 from datetime import date, timedelta
@@ -512,6 +512,7 @@ def update_boq(bid: int, body: BoqIn, db: Session = Depends(get_db)):
     item = find_boq(db, bid)
     validate_boq_assignment(db, item.project_id, body.section_id, body.subsection_id)
 
+    item.item_no = body.item_no
     item.description = body.description.strip()
     item.unit = body.unit.strip()
     item.rate = body.rate
@@ -1217,7 +1218,7 @@ def notifications(flagged: bool = True, pending: bool = False, db: Session = Dep
         return []
     rows = db.execute(select(Report, Project.code, Project.name, Site.name).join(Project, Project.id == Report.project_id).join(Site, Site.id == Report.site_id)
                       .where(Report.status.in_(statuses)).order_by(Report.report_date.desc(), Report.id.desc()).limit(15)).all()
-    return [dict(id=r.code, kind=r.status.lower(), title="Report returned for correction" if r.status == "Returned" else "Report awaiting review", text=f"{r.code} Ã‚Â· {pn}, {sn}", date=r.report_date, project_id=pc) for r, pc, pn, sn in rows]
+    return [dict(id=r.code, kind=r.status.lower(), title="Report returned for correction" if r.status == "Returned" else "Report awaiting review", text=f"{r.code} Â· {pn}, {sn}", date=r.report_date, project_id=pc) for r, pc, pn, sn in rows]
 
 # ---------- settings (profile, organization, notification choices)
 class SettingsIn(BaseModel):
