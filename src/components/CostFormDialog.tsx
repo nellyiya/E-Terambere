@@ -1,8 +1,8 @@
-﻿import { useState } from 'react'
+import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import ConfirmDialog from './ConfirmDialog'
-import { num } from './GroupTable'
+import { num, rateNum } from './GroupTable'
 import { errMsg } from '../lib/api'
 import { mgmtKeys, type CostInput } from '../services/managementApi'
 const cls = 'mt-1 w-full rounded-lg border px-3 py-2 text-sm'
@@ -20,7 +20,7 @@ export default function CostFormDialog({ title, noun, initial, withCategory, oth
   if (!v.date || v.date > new Date(Date.now() + 864e5).toISOString().slice(0, 10)) err.date = 'Enter a date that is not in the future.'
   if (hasQ !== hasR) err.qty = 'Enter both a quantity and a rate, or neither.'
   else if (hasQ && (!(q > 0) || !(r > 0) || !Number.isFinite(r))) err.qty = 'Quantity and rate must be above 0.'
-  else if (hasQ && !v.unit.trim()) err.unit = 'Enter the unit, for example mÂ³ or trips.'
+  else if (hasQ && !v.unit.trim()) err.unit = 'Enter the unit, for example m³ or trips.'
   if (!hasQ && !hasR && (!Number.isInteger(a) || a <= 0)) err.amount = 'Enter the amount (whole RWF), or a quantity and a rate.'
   const build = (): CostInput => ({ category: v.category.trim(), description: v.description.trim(), costDate: v.date, quantity: hasQ ? q : null, unit: v.unit.trim(), rate: hasR ? r : null, amount: hasQ ? null : a, notes: v.notes.trim(), site: v.site })
   const m = useMutation({ mutationFn: () => save(build()), onSuccess: () => { mgmtKeys.forEach(k => qc.invalidateQueries({ queryKey: [k] })); onClose() } })
@@ -36,8 +36,8 @@ export default function CostFormDialog({ title, noun, initial, withCategory, oth
         <label className="col-span-2 block text-sm">Description<input value={v.description} onChange={set('description')} className={`${cls} ${b('description')}`} /><E k="description" /></label>
         <label className="block text-sm">Quantity{!otherCostMode && ' (optional)'}<input type="number" min="0" step="any" value={v.qty} onChange={set('qty')} className={`${cls} ${b('qty')}`} /><E k="qty" /></label>
         <label className="block text-sm">Unit{otherCostMode ? <select value={v.unit} onChange={set('unit')} className={`${cls} ${b('unit')}`}><option value="">Select unit</option>{['m', 'm2', 'm3', 'kg', 'Ls', 'pcs'].map(u => <option key={u} value={u}>{u}</option>)}</select> : <input value={v.unit} onChange={set('unit')} placeholder="m?, trips, days?" className={`${cls} ${b('unit')}`} />}<E k="unit" /></label>
-        <label className="block text-sm">Rate (RWF{otherCostMode ? '' : ', optional'})<input type="number" min="0.01" step="0.01" value={v.rate} onChange={set('rate')} className={`${cls} border-slate-200`} /></label>
-        <label className="block text-sm">Amount (RWF)<input type="number" min="0" value={calc !== null ? String(calc) : v.amount} disabled={hasQ || hasR} onChange={set('amount')} className={`${cls} ${b('amount')} disabled:opacity-60`} /><E k="amount" />{calc !== null && <span className="mt-1 block text-xs text-slate-500">{num(q)} Ã— {num(r)} = {new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(calc)} RWF, calculated for you.</span>}</label>
+        <label className="block text-sm">Rate (RWF{otherCostMode ? '' : ', optional'})<input type="number" min="0.01" step="0.00001" value={v.rate} onChange={set('rate')} className={`${cls} border-slate-200`} /></label>
+        <label className="block text-sm">Amount (RWF)<input type="number" min="0" value={calc !== null ? String(calc) : v.amount} disabled={hasQ || hasR} onChange={set('amount')} className={`${cls} ${b('amount')} disabled:opacity-60`} /><E k="amount" />{calc !== null && <span className="mt-1 block text-xs text-slate-500">{num(q)} × {num(r)} = {new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(calc)} RWF, calculated for you.</span>}</label>
         {!otherCostMode && sites && <label className="block text-sm">Site (optional)<select value={v.site} onChange={set('site')} className={`${cls} border-slate-200`}><option value="">Whole project</option>{sites.map(s => <option key={s}>{s}</option>)}</select></label>}
         {!otherCostMode && <label className="col-span-2 block text-sm">Notes (optional)<textarea value={v.notes} onChange={set('notes')} rows={2} className={`${cls} border-slate-200`} /></label>}</div>
       <div className="flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded-lg border px-4 py-2 text-sm">Cancel</button><button className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white">{initial ? 'Save changes' : `Add ${noun}`}</button></div>

@@ -176,12 +176,23 @@ export interface ReportDetail {
   workers: WorkerLine[]
 
   work: {
+    id: number
     boqItemId: number
     itemNo: number
     description: string
     unit: string
+    rate: number
     quantity: number
     amount: number
+    verifiedQuantity: number
+    remainingQuantity: number
+    verificationHistory: {
+      id: number
+      verifiedQuantity: number
+      verificationDate: string
+      verifiedBy: string
+      notes: string | null
+    }[]
   }[]
 }
 
@@ -214,21 +225,43 @@ export const getReport = async (code: string): Promise<ReportDetail> => {
       }),
     ),
 
-    work: d.work.map(
+    work: (d.work ?? []).map(
       (w: {
+        id: number
         boq_item_id: number
         item_no: number
         description: string
         unit: string
+        rate: number
         quantity: number
         amount: number
+        verified_quantity: number
+        remaining_quantity: number
+        verification_history?: {
+          id: number
+          verified_quantity: number
+          verification_date: string
+          verified_by: string
+          notes: string | null
+        }[]
       }) => ({
+        id: w.id,
         boqItemId: w.boq_item_id,
         itemNo: w.item_no,
         description: w.description,
         unit: w.unit,
-        quantity: w.quantity,
-        amount: w.amount,
+        rate: Number(w.rate),
+        quantity: Number(w.quantity),
+        amount: Number(w.amount),
+        verifiedQuantity: Number(w.verified_quantity ?? 0),
+        remainingQuantity: Number(w.remaining_quantity ?? w.quantity),
+        verificationHistory: (w.verification_history ?? []).map(v => ({
+          id: v.id,
+          verifiedQuantity: Number(v.verified_quantity),
+          verificationDate: v.verification_date,
+          verifiedBy: v.verified_by,
+          notes: v.notes ?? null,
+        })),
       }),
     ),
 
@@ -381,6 +414,21 @@ export const getSuggestions = async () =>
     roles: { role: string; daily_wage: number }[]
   }
 
+export interface ReportWorkVerificationInput {
+  verifiedQuantity: number
+  verificationDate: string
+  notes?: string
+}
+
+export const verifyReportWork = async (
+  code: string,
+  workId: number,
+  input: ReportWorkVerificationInput,
+) => (await api.post(`/reports/${code}/work/${workId}/verify`, {
+  verified_quantity: input.verifiedQuantity,
+  verification_date: input.verificationDate,
+  notes: input.notes || null,
+})).data
 export const approveReport = async (code: string) => {
   await api.post(`/reports/${code}/approve`)
 }

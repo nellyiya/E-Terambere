@@ -1,11 +1,11 @@
-import { useRef, useState, type ReactNode } from 'react'
+﻿import { useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, X, ImagePlus, ClipboardList, Hammer, Wrench, Truck, Package, Users, Flag, Camera, MessageSquare, type LucideIcon } from 'lucide-react'
 import ConfirmDialog from './ConfirmDialog'
 import { errMsg } from '../lib/api'
 import { getWageCategories } from '../services/wages'
 import {
-  createReport, getFilterData, getReport, getSuggestions,
+  createReport, getFilterData, getReport, getSuggestions, listBoq,
   reportKeys, updateReport, uploadReportPhoto,
   type ReportDetail, type ReportInput, type RStatus,
 } from '../services/reportsApi'
@@ -17,6 +17,7 @@ const rwf = (n: number) => new Intl.NumberFormat('en-US').format(n) + ' RWF'
 const num = (s: string) => s.trim() === '' ? 0 : Number(s)
 
 type Act = { description: string; quantity: string; location: string }
+type BoqLine = { boqItemId: string; quantity: string }
 type Eq = {
   kind: 'Machine' | 'Truck' | 'Tool'
   name: string
@@ -182,6 +183,13 @@ function Form({
     })) ?? [{ description: '', quantity: '', location: '' }]
   )
 
+  const [boq, setBoq] = useState<BoqLine[]>(
+    initial?.work?.map(w => ({
+      boqItemId: String(w.boqItemId),
+      quantity: n(w.quantity),
+    })) ?? []
+  )
+
   const [eq, setEq] = useState<Eq[]>(
     initial?.equipment?.map(e => ({
       kind: e.kind ?? 'Machine',
@@ -200,7 +208,7 @@ function Form({
       kind: m.kind,
       name: m.name,
       qty: n(m.quantity),
-      unit: m.unit || (m.kind === 'received' ? 'm³' : ''),
+      unit: m.unit || (m.kind === 'received' ? 'mÂ³' : ''),
     })) ?? []
   )
 
@@ -222,6 +230,7 @@ function Form({
   const snap = JSON.stringify([
     v,
     acts,
+    boq,
     eq,
     mats,
     wk,
@@ -234,6 +243,12 @@ function Form({
   const { data: fd } = useQuery({
     queryKey: ['filter-data'],
     queryFn: getFilterData,
+  })
+
+  const { data: boqItems = [], isLoading: boqLoading, error: boqError } = useQuery({
+    queryKey: ['report-boq', v.project],
+    queryFn: () => listBoq(v.project),
+    enabled: !!v.project,
   })
 
   const { data: sg } = useQuery({
@@ -278,6 +293,12 @@ function Form({
   }
   if (acts.some(a => a.quantity.trim() && !(num(a.quantity) >= 0))) {
     e.acts = 'Activity quantities must be 0 or more.'
+  }
+  if (boq.some(w =>
+    (w.boqItemId.trim() || w.quantity.trim()) &&
+    (!w.boqItemId || !(num(w.quantity) > 0))
+  )) {
+    e.boq = 'Each BOQ row needs an item and a quantity greater than zero.'
   }
   if (eq.some(x =>
     x.name.trim().length < 2 ||
@@ -383,8 +404,12 @@ function Form({
         dailyWage: num(w.wage),
       })),
 
-      // BOQ is managed from Project Management, not the Daily Report form.
-      work: [],
+      work: boq
+        .filter(w => w.boqItemId && w.quantity.trim())
+        .map(w => ({
+          boqItemId: Number(w.boqItemId),
+          quantity: num(w.quantity),
+        })),
     }
   }
 
@@ -402,12 +427,14 @@ function Form({
     ? setAsk('discard')
     : onClose()
 
-  const set = (k: keyof typeof v, val: string) =>
+  const set = (k: keyof typeof v, val: string) => {
+    if (k === 'project' && val !== v.project) setBoq([])
     setV(p => ({
       ...p,
       [k]: val,
       ...(k === 'project' ? { site: '' } : {}),
     }))
+  }
 
   const Err = ({ k }: { k: string }) =>
     touched && e[k]
@@ -461,7 +488,7 @@ function Form({
                   <option value="">Select project...</option>
                   {fd?.projects.map(p => (
                     <option key={p.id} value={p.id}>
-                      {p.id} · {p.name}
+                      {p.id} Â· {p.name}
                     </option>
                   ))}
                 </select>
@@ -585,6 +612,60 @@ function Form({
               </div>
             ))}
             <Err k="acts" />
+
+            <div className="border-t border-slate-200 pt-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-800">BOQ Work Quantities</h4>
+                  <p className="text-xs text-slate-500">Link completed work to contract BOQ items for Admin verification</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBoq([...boq, { boqItemId: '', quantity: '' }])}
+                  className="flex shrink-0 items-center gap-1 rounded-full border border-brand/25 bg-white px-3 py-1.5 text-xs font-medium text-brand transition hover:bg-brand/10"
+                >
+                  <Plus size={15} />Add BOQ item
+                </button>
+              </div>
+              {boqLoading && <p className="text-sm text-slate-500">Loading project BOQ items...</p>}
+              {boqError && <p className="text-sm text-red-600">Could not load BOQ items for this project.</p>}
+              {!boqLoading && !boqError && boqItems.length === 0 && (
+                <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
+                  No BOQ items are available for this project yet. Add BOQ items in Project Management first.
+                </p>
+              )}
+              {boq.map((w, i) => (
+                <div key={i} className="mt-3 grid grid-cols-1 items-end gap-2 rounded-2xl border border-slate-200 bg-slate-50/50 p-4 sm:grid-cols-[minmax(0,1fr)_180px_auto]">
+                  <Field label={`BOQ Item ${i + 1}`}>
+                    <select
+                      value={w.boqItemId}
+                      onChange={ev => upd(boq, setBoq, i, { boqItemId: ev.target.value })}
+                      className={small}
+                    >
+                      <option value="">Select BOQ item...</option>
+                      {boqItems.map(item => (
+                        <option key={item.id} value={String(item.id)}>
+                          {item.item_no} · {item.description} ({item.unit})
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Reported Quantity">
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={w.quantity}
+                      onChange={ev => upd(boq, setBoq, i, { quantity: ev.target.value })}
+                      placeholder="Quantity completed"
+                      className={small}
+                    />
+                  </Field>
+                  <Remove onClick={() => drop(boq, setBoq, i)} />
+                </div>
+              ))}
+              <Err k="boq" />
+            </div>
           </Section>
 
           <Section
@@ -707,7 +788,7 @@ function Form({
                       {num(x.received) - num(x.used)} L
                     </p>
                     <p className="mt-1 text-xs text-brand">
-                      Received − Used
+                      Received âˆ’ Used
                     </p>
                   </div>
                 </div>
@@ -724,7 +805,7 @@ function Form({
               kind: 'received',
               name: '',
               qty: '',
-              unit: 'm³',
+              unit: 'mÂ³',
             }])}
           >
             {mats.filter(x => x.kind === 'received').length === 0 && (
@@ -761,7 +842,7 @@ function Form({
                     value={x.unit}
                     onChange={ev => upd(mats, setMats, i, { unit: ev.target.value })}
                     className={`${small} w-24`}
-                    placeholder="e.g. m³"
+                    placeholder="e.g. mÂ³"
                   />
                 </Field>
 
@@ -816,7 +897,7 @@ function Form({
                     value={x.unit}
                     onChange={ev => upd(mats, setMats, i, { unit: ev.target.value })}
                     className={`${small} w-24`}
-                    placeholder="e.g. m³"
+                    placeholder="e.g. mÂ³"
                   />
                 </Field>
 
@@ -902,7 +983,7 @@ function Form({
 
             {wk.length > 0 && (
               <div className="rounded-2xl bg-brand/5 p-3.5 text-right text-sm font-semibold text-brand">
-                Total labor cost: {rwf(labor)} · Total people: {wk.reduce((a, w) => a + num(w.count), 0)}
+                Total labor cost: {rwf(labor)} Â· Total people: {wk.reduce((a, w) => a + num(w.count), 0)}
               </div>
             )}
 
@@ -1063,3 +1144,6 @@ function Form({
     </>
   )
 }
+
+
+

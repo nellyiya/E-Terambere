@@ -1,6 +1,7 @@
-﻿import { Fragment, useState, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 export const num = (x: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(x)
+export const rateNum = (x: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 5 }).format(x)
 export const currency = (x: number) => new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(x)
 export const money = (x: number | null) => (x === null ? 'Not recorded' : `${currency(x)} RWF`)
 export interface Col<T> { h: string; cell: (g: T) => ReactNode; right?: boolean }

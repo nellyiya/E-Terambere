@@ -1,4 +1,4 @@
-﻿"""Project Management: the five-category table, the detail behind each category, review actions on daily reports,
+"""Project Management: the five-category table, the detail behind each category, review actions on daily reports,
 manually managed Subcontractors, the rates Admin records, and the progress timeline.
 Everything report-based counts APPROVED reports only. Nothing here changes what a supervisor submitted."""
 import re
@@ -14,7 +14,7 @@ from .admin import fin_progress, find_project, find_report, log_event, time_prog
 from .auth import admin_only
 from .costing import APPROVED, LABELS, cost_events, mkey, norm, period_args, require_approved_report
 from .db import get_db
-from .models import AdminUser, BoqItem, CostEntry, Project, ProjectRate, Report, ReportEquipment, ReportEvent, ReportMaterial, ReportWork, ReportWorker, Site, Subcontractor, SubcontractorCost
+from .models import AdminUser, BoqItem, CostEntry, Project, ProjectRate, Report, ReportEquipment, ReportEvent, ReportMaterial, ReportWork, ReportWorkVerification, ReportWorker, Site, Subcontractor, SubcontractorCost
 from .security import now
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin_only)])
 
@@ -128,7 +128,7 @@ def labour_groups(db: Session, pid: int, a, b) -> list[dict]:
             continue  # a role listed with nobody working that period
         rates = [dict(wage=w, person_days=v[0], amount=v[1]) for w, v in sorted(x["by_rate"].items()) if v[0]]
         out.append(dict(key=k, role=x["role"], days=len(x["dates"]), person_days=x["pd"], amount=x["amount"], rate=rates[0]["wage"] if len(rates) == 1 else None, rates=rates,
-                        calc=" + ".join(f"{r['person_days']:,} person-days Ã— {r['wage']:,}" for r in rates) + f" = {x['amount']:,} RWF", records=[r for r in x["records"] if r["headcount"]]))
+                        calc=" + ".join(f"{r['person_days']:,} person-days × {r['wage']:,}" for r in rates) + f" = {x['amount']:,} RWF", records=[r for r in x["records"] if r["headcount"]]))
     return out
 
 def material_groups(db: Session, pid: int, a, b) -> list[dict]:
@@ -567,6 +567,15 @@ def return_report(code: str, body: ReturnIn, db: Session = Depends(get_db), admi
     r = find_report(db, code)
     if r.status == "Returned":
         raise HTTPException(409, "This report has already been returned for correction.")
+    has_verified_work = db.scalar(
+        select(ReportWorkVerification.id)
+        .join(ReportWork, ReportWork.id == ReportWorkVerification.report_work_id)
+        .where(ReportWork.report_id == r.id)
+        .limit(1)
+    )
+    if has_verified_work:
+        raise HTTPException(409, "This report has verified work quantities and cannot be returned. Its verification history must be preserved.")
+
     r.status, r.return_note, r.reviewed_at, r.reviewed_by = "Returned", body.note.strip(), now(), admin.email
     log_event(db, r, "returned", admin.email, r.return_note); db.commit()
     return {"id": r.code, "status": r.status}
@@ -597,7 +606,7 @@ def project_progress(code: str, db: Session = Depends(get_db)):
         cum += float(v)
         timeline.append(dict(date=d, work_value=int(round(float(v))), cumulative=int(round(cum)), progress=min(100, round(cum * 100 / p.contract_value)) if p.contract_value else 0, reports=n))
     by_status = {k: v for k, v in db.execute(select(Report.status, func.count()).where(Report.project_id == p.id).group_by(Report.status)).all()}
-    # financial progress: use cost_events â€” the single source of truth used by dashboard and analytics
+    # financial progress: use cost_events — the single source of truth used by dashboard and analytics
     events = cost_events(db, [p.id])
     total_costs = sum(amt for _, _, _, amt in events)
     fin_pct = fin_progress(p.contract_value, total_costs)  # same function as the project header, list and dashboard

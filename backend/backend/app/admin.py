@@ -12,7 +12,7 @@ from .auth import admin_only
 from .db import get_db
 from .costing import APPROVED, CATEGORIES, cost_events, period_args, require_approved_report, totals_by_project
 from .security import hash_password, now, password_problems, verify_password
-from .models import AdminSettings, AdminUser, BoqItem, BoqSection, BoqSubsection, BoqVerifiedProgress, CostEntry, Project, ProjectSupervisor, Report, ReportActivity, ReportEquipment, ReportEvent, ReportMaterial, ReportPhoto, ReportWork, ReportWorker, Site, Supervisor, WorkerCategory
+from .models import AdminSettings, AdminUser, BoqItem, BoqSection, BoqSubsection, BoqVerifiedProgress, CostEntry, Project, ProjectSupervisor, Report, ReportActivity, ReportEquipment, ReportEvent, ReportMaterial, ReportPhoto, ReportWork, ReportWorkVerification, ReportWorker, Site, Supervisor, WorkerCategory
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin_only)])
 Status = Literal["Planning", "Active", "On Hold", "Completed"]
@@ -77,6 +77,11 @@ class BoqVerifyIn(BaseModel):
     verification_date: date = Field(default_factory=date.today)
     notes: str | None = Field(default=None, max_length=2000)
 
+
+class ReportWorkVerifyIn(BaseModel):
+    verified_quantity: float = Field(gt=0, le=10**9)
+    verification_date: date = Field(default_factory=date.today)
+    notes: str | None = Field(default=None, max_length=2000)
 
 # ---------- helpers
 def time_progress(p: 'Project') -> int:
@@ -315,13 +320,18 @@ def boq_report_totals(db: Session, bid: int):
 
 
 def boq_verified_total(db: Session, bid: int) -> float:
-    return float(
-        db.scalar(
-            select(func.coalesce(func.sum(BoqVerifiedProgress.verified_quantity), 0))
-            .where(BoqVerifiedProgress.boq_item_id == bid)
-        ) or 0
-    )
+    manual_total = db.scalar(
+        select(func.coalesce(func.sum(BoqVerifiedProgress.verified_quantity), 0))
+        .where(BoqVerifiedProgress.boq_item_id == bid)
+    ) or 0
 
+    report_total = db.scalar(
+        select(func.coalesce(func.sum(ReportWorkVerification.verified_quantity), 0))
+        .join(ReportWork, ReportWork.id == ReportWorkVerification.report_work_id)
+        .where(ReportWork.boq_item_id == bid)
+    ) or 0
+
+    return float(manual_total) + float(report_total)
 
 # ---------- BOQ sections and subsections
 
@@ -594,6 +604,78 @@ def verify_boq_progress(
     }
 
 
+@router.post("/reports/{code}/work/{work_id}/verify", status_code=201)
+def verify_report_work(
+    code: str,
+    work_id: int,
+    body: ReportWorkVerifyIn,
+    db: Session = Depends(get_db),
+    admin: AdminUser = Depends(admin_only),
+):
+    report = find_report(db, code)
+
+    if report.status != APPROVED:
+        raise HTTPException(409, "Only approved reports can have work quantities verified.")
+
+    work = db.get(ReportWork, work_id)
+    if not work or work.report_id != report.id:
+        raise HTTPException(404, "Work line not found in this report.")
+
+    if body.verification_date > date.today():
+        raise HTTPException(422, "Verification date cannot be in the future.")
+
+    line_verified = db.scalar(
+        select(func.coalesce(func.sum(ReportWorkVerification.verified_quantity), 0))
+        .where(ReportWorkVerification.report_work_id == work.id)
+    ) or 0
+
+    line_remaining = max(0, float(work.quantity) - float(line_verified))
+
+    if body.verified_quantity > line_remaining + 0.000001:
+        raise HTTPException(
+            422,
+            f"Verified quantity exceeds the remaining reported quantity. Remaining: {line_remaining:g}.",
+        )
+
+    item = find_boq(db, work.boq_item_id)
+    current_boq_verified = boq_verified_total(db, item.id)
+    new_boq_total = current_boq_verified + body.verified_quantity
+
+    if item.quantity is not None and new_boq_total > float(item.quantity) + 0.000001:
+        remaining = max(0, float(item.quantity) - current_boq_verified)
+        raise HTTPException(
+            422,
+            f"Verified quantity exceeds the BOQ contract quantity. Remaining: {remaining:g} {item.unit}.",
+        )
+
+    record = ReportWorkVerification(
+        report_work_id=work.id,
+        verified_quantity=body.verified_quantity,
+        verification_date=body.verification_date,
+        verified_by=(admin.email or "admin")[:160],
+        notes=(body.notes or "").strip() or None,
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+
+    updated_line_total = float(line_verified) + body.verified_quantity
+
+    return {
+        "id": record.id,
+        "report": report.code,
+        "report_work_id": work.id,
+        "boq_item_id": item.id,
+        "verified_quantity": float(record.verified_quantity),
+        "line_verified_quantity": updated_line_total,
+        "line_reported_quantity": float(work.quantity),
+        "line_remaining_quantity": max(0, float(work.quantity) - updated_line_total),
+        "total_boq_verified_quantity": boq_verified_total(db, item.id),
+        "verification_date": record.verification_date,
+        "verified_by": record.verified_by,
+        "notes": record.notes,
+    }
+
 # ---------- supervisors
 class SupervisorIn(BaseModel):
     name: str
@@ -841,8 +923,9 @@ def prepare_report(db: Session, body: ReportIn):
         raise HTTPException(422, "work: an item does not belong to this project.")
     return p, site
 
-def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn):
-    db.execute(delete(ReportWork).where(ReportWork.report_id == rep.id))
+def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn, preserve_work: bool = False):
+    if not preserve_work:
+        db.execute(delete(ReportWork).where(ReportWork.report_id == rep.id))
     db.execute(delete(CostEntry).where(CostEntry.report_id == rep.id))
     existing_workers = db.scalars(
         select(ReportWorker).where(ReportWorker.report_id == rep.id)
@@ -917,8 +1000,36 @@ def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn)
             headcount=w.headcount,
             daily_wage=official_rate,
         ))
+    existing_work = db.scalars(
+        select(ReportWork).where(ReportWork.report_id == rep.id)
+    ).all()
+    existing_by_item = {row.boq_item_id: row for row in existing_work}
+    submitted_item_ids = {w.boq_item_id for w in body.work}
+
     for w in body.work:
-        db.add(ReportWork(report_id=rep.id, boq_item_id=w.boq_item_id, quantity=w.quantity))
+        existing = existing_by_item.get(w.boq_item_id)
+        if existing:
+            existing.quantity = w.quantity
+        else:
+            db.add(ReportWork(
+                report_id=rep.id,
+                boq_item_id=w.boq_item_id,
+                quantity=w.quantity,
+            ))
+
+    for row in existing_work:
+        if row.boq_item_id not in submitted_item_ids:
+            has_verification = db.scalar(
+                select(ReportWorkVerification.id)
+                .where(ReportWorkVerification.report_work_id == row.id)
+                .limit(1)
+            )
+            if has_verification:
+                raise HTTPException(
+                    409,
+                    "A BOQ work row with verification history cannot be removed.",
+                )
+            db.delete(row)
 
 def fuel_warnings(db: Session, rep: Report, p: Project, body: ReportIn) -> list[str]:
     """Warn when fuel used exceeds fuel received in the report."""
@@ -944,22 +1055,111 @@ def find_report(db: Session, code: str) -> Report:
         raise HTTPException(404, "Report not found.")
     return r
 
-def report_detail(db: Session, r: Report, base: str = "") -> dict:  # base: the API's own address, so photo links are complete
+def report_detail(db: Session, r: Report, base: str = "") -> dict:
     p, site, sup = db.get(Project, r.project_id), db.get(Site, r.site_id), (db.get(Supervisor, r.supervisor_id) if r.supervisor_id else None)
-    work = db.execute(select(ReportWork.boq_item_id, BoqItem.item_no, BoqItem.description, BoqItem.unit, BoqItem.rate, ReportWork.quantity).join(BoqItem, BoqItem.id == ReportWork.boq_item_id)
-                      .where(ReportWork.report_id == r.id).order_by(BoqItem.item_no)).all()
-    costs = db.scalars(select(CostEntry).where(CostEntry.report_id == r.id).order_by(CostEntry.id)).all()
-    return dict(id=r.code, project=p.code, project_name=p.name, site=site.name, supervisor_id=r.supervisor_id, supervisor=sup.name if sup else None, report_date=r.report_date,
-                activity=r.activity, status=r.status, notes=r.notes, return_note=r.return_note, reviewed_at=r.reviewed_at, reviewed_by=r.reviewed_by,
-                work=[dict(boq_item_id=i, item_no=n, description=d, unit=u, rate=rt, quantity=float(q), amount=round(float(q) * float(rt), 2)) for i, n, d, u, rt, q in work],
-                costs=[dict(category=c.category, description=c.description, amount=c.amount) for c in costs],
-                start_time=r.start_time, end_time=r.end_time, challenge=r.challenge,
-                activities=[a.description for a in db.scalars(select(ReportActivity).where(ReportActivity.report_id == r.id).order_by(ReportActivity.id))],
-                equipment=[dict(name=e.name, details=e.details, hours=float(e.hours), fuel_received=float(e.fuel_received), fuel_used=float(e.fuel_used), fuel_balance=float(e.fuel_balance), kind=e.kind, trips_sand=e.trips_sand, trips_stones=e.trips_stones, rate_snapshot=e.rate_snapshot, rate_source=e.rate_source) for e in db.scalars(select(ReportEquipment).where(ReportEquipment.report_id == r.id).order_by(ReportEquipment.id))],
-                materials=[dict(kind=m.kind, name=m.name, quantity=float(m.quantity), unit=m.unit, rate_snapshot=m.rate_snapshot, rate_source=m.rate_source) for m in db.scalars(select(ReportMaterial).where(ReportMaterial.report_id == r.id).order_by(ReportMaterial.id))],
-                workers=[dict(role=w.role, headcount=w.headcount, daily_wage=w.daily_wage, amount=w.headcount * w.daily_wage) for w in db.scalars(select(ReportWorker).where(ReportWorker.report_id == r.id).order_by(ReportWorker.id))],
-                activity_details=[dict(description=a.description, quantity=a.quantity, location=a.location) for a in db.scalars(select(ReportActivity).where(ReportActivity.report_id == r.id).order_by(ReportActivity.id))],
-                photos=[dict(url=f"{base}/{ph.path.lstrip('/')}", caption=ph.caption) for ph in db.scalars(select(ReportPhoto).where(ReportPhoto.report_id == r.id).order_by(ReportPhoto.id))])
+
+    work = db.execute(
+        select(ReportWork.id, ReportWork.boq_item_id, BoqItem.item_no, BoqItem.description, BoqItem.unit, BoqItem.rate, ReportWork.quantity)
+        .join(BoqItem, BoqItem.id == ReportWork.boq_item_id)
+        .where(ReportWork.report_id == r.id)
+        .order_by(BoqItem.item_no)
+    ).all()
+
+    work_ids = [row[0] for row in work]
+    verification_rows = []
+    if work_ids:
+        verification_rows = db.scalars(
+            select(ReportWorkVerification)
+            .where(ReportWorkVerification.report_work_id.in_(work_ids))
+            .order_by(ReportWorkVerification.verification_date, ReportWorkVerification.id)
+        ).all()
+
+    verification_by_work = defaultdict(list)
+    for v in verification_rows:
+        verification_by_work[v.report_work_id].append(v)
+
+    work_details = []
+    for work_id, boq_item_id, item_no, description, unit, rate, quantity in work:
+        history = verification_by_work[work_id]
+        verified = sum(float(v.verified_quantity) for v in history)
+        reported = float(quantity)
+
+        work_details.append(dict(
+            id=work_id,
+            boq_item_id=boq_item_id,
+            item_no=item_no,
+            description=description,
+            unit=unit,
+            rate=float(rate),
+            quantity=reported,
+            amount=round(reported * float(rate), 2),
+            verified_quantity=verified,
+            remaining_quantity=max(0, reported - verified),
+            verification_history=[
+                dict(
+                    id=v.id,
+                    verified_quantity=float(v.verified_quantity),
+                    verification_date=v.verification_date,
+                    verified_by=v.verified_by,
+                    notes=v.notes,
+                )
+                for v in history
+            ],
+        ))
+
+    costs = db.scalars(
+        select(CostEntry).where(CostEntry.report_id == r.id).order_by(CostEntry.id)
+    ).all()
+
+    return dict(
+        id=r.code,
+        project=p.code,
+        project_name=p.name,
+        site=site.name,
+        supervisor_id=r.supervisor_id,
+        supervisor=sup.name if sup else None,
+        report_date=r.report_date,
+        activity=r.activity,
+        status=r.status,
+        notes=r.notes,
+        return_note=r.return_note,
+        reviewed_at=r.reviewed_at,
+        reviewed_by=r.reviewed_by,
+        work=work_details,
+        costs=[dict(category=c.category, description=c.description, amount=c.amount) for c in costs],
+        start_time=r.start_time,
+        end_time=r.end_time,
+        challenge=r.challenge,
+        activities=[
+            a.description for a in db.scalars(
+                select(ReportActivity).where(ReportActivity.report_id == r.id).order_by(ReportActivity.id)
+            )
+        ],
+        equipment=[
+            dict(name=e.name, details=e.details, hours=float(e.hours), fuel_received=float(e.fuel_received),
+                 fuel_used=float(e.fuel_used), fuel_balance=float(e.fuel_balance), kind=e.kind,
+                 trips_sand=e.trips_sand, trips_stones=e.trips_stones,
+                 rate_snapshot=e.rate_snapshot, rate_source=e.rate_source)
+            for e in db.scalars(select(ReportEquipment).where(ReportEquipment.report_id == r.id).order_by(ReportEquipment.id))
+        ],
+        materials=[
+            dict(kind=m.kind, name=m.name, quantity=float(m.quantity), unit=m.unit,
+                 rate_snapshot=m.rate_snapshot, rate_source=m.rate_source)
+            for m in db.scalars(select(ReportMaterial).where(ReportMaterial.report_id == r.id).order_by(ReportMaterial.id))
+        ],
+        workers=[
+            dict(role=w.role, headcount=w.headcount, daily_wage=w.daily_wage, amount=w.headcount * w.daily_wage)
+            for w in db.scalars(select(ReportWorker).where(ReportWorker.report_id == r.id).order_by(ReportWorker.id))
+        ],
+        activity_details=[
+            dict(description=a.description, quantity=a.quantity, location=a.location)
+            for a in db.scalars(select(ReportActivity).where(ReportActivity.report_id == r.id).order_by(ReportActivity.id))
+        ],
+        photos=[
+            dict(url=f"{base}/{ph.path.lstrip('/')}", caption=ph.caption)
+            for ph in db.scalars(select(ReportPhoto).where(ReportPhoto.report_id == r.id).order_by(ReportPhoto.id))
+        ],
+    )
 
 @router.post("/reports", status_code=201)
 def create_report(body: ReportIn, db: Session = Depends(get_db), admin: AdminUser = Depends(admin_only)):
@@ -1021,6 +1221,15 @@ def get_report(code: str, request: Request, db: Session = Depends(get_db)):
 @router.put("/reports/{code}")
 def update_report(code: str, body: ReportIn, db: Session = Depends(get_db), admin: AdminUser = Depends(admin_only)):
     r = find_report(db, code)
+    has_verified_work = db.scalar(
+        select(ReportWorkVerification.id)
+        .join(ReportWork, ReportWork.id == ReportWorkVerification.report_work_id)
+        .where(ReportWork.report_id == r.id)
+        .limit(1)
+    )
+    if has_verified_work:
+        raise HTTPException(409, "This report has verified work quantities and cannot be changed. Its verification history must be preserved.")
+
     if body.project != db.get(Project, r.project_id).code:
         raise HTTPException(400, "A report's project can't be changed. Delete it and create a new one.")
     p, site = prepare_report(db, body)
@@ -1035,7 +1244,7 @@ def update_report(code: str, body: ReportIn, db: Session = Depends(get_db), admi
     log_event(db, r, action, admin.email, note)
     r.notes = (body.notes or "").strip() or None
     r.start_time, r.end_time, r.challenge = body.start_time, body.end_time, (body.challenge or "").strip() or None
-    save_lines(db, r, p, site, body)
+    save_lines(db, r, p, site, body, preserve_work=True)
     warnings = fuel_warnings(db, r, p, body)
     db.commit()
     return {**report_detail(db, r), "warnings": warnings}
@@ -1043,6 +1252,15 @@ def update_report(code: str, body: ReportIn, db: Session = Depends(get_db), admi
 @router.delete("/reports/{code}", status_code=204)
 def delete_report(code: str, db: Session = Depends(get_db)):
     r = find_report(db, code)
+    has_verified_work = db.scalar(
+        select(ReportWorkVerification.id)
+        .join(ReportWork, ReportWork.id == ReportWorkVerification.report_work_id)
+        .where(ReportWork.report_id == r.id)
+        .limit(1)
+    )
+    if has_verified_work:
+        raise HTTPException(409, "This report has verified work quantities and cannot be changed. Its verification history must be preserved.")
+
 
     db.execute(delete(ReportWork).where(ReportWork.report_id == r.id))
     db.execute(delete(CostEntry).where(CostEntry.report_id == r.id))
@@ -1383,6 +1601,13 @@ def put_settings(body: SettingsIn, db: Session = Depends(get_db), admin: AdminUs
     r.notify_flagged, r.notify_new_report, r.notify_weekly = body.notify_flagged, body.notify_new_report, body.notify_weekly
     db.commit()
     return settings_out(r, admin.email)
+
+
+
+
+
+
+
 
 
 

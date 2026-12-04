@@ -19,7 +19,7 @@ const cls = 'mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm'
 const fmt = (n: number) =>
   new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(n)
 const fmtMoney = (n: number) =>
-  new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n)
+  new Intl.NumberFormat('en-US', { maximumFractionDigits: 5 }).format(n)
 
 type ItemDialog =
   | { kind: 'add' }
@@ -219,7 +219,7 @@ function BoqDialog({
             <input
               type="number"
               min="0.01"
-              step="0.01"
+              step="0.00001"
               required
               value={v.rate}
               onChange={e => setV({ ...v, rate: e.target.value })}

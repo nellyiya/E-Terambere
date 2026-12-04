@@ -6,7 +6,7 @@ import ConfirmDialog from './ConfirmDialog'
 import { num } from './GroupTable'
 import { errMsg } from '../lib/api'
 import { dmy } from '../lib/period'
-import { approveReport, getHistory, getReport, reportKeys, resubmitReport, returnReport } from '../services/reportsApi'
+import { approveReport, getHistory, getReport, reportKeys, resubmitReport, returnReport, verifyReportWork } from '../services/reportsApi'
 const PILL: Record<string, string> = { Pending: 'bg-amber-100 text-amber-700', Approved: 'bg-green-100 text-green-700', Returned: 'bg-red-100 text-red-700' }
 export const StatusPill = ({ s }: { s: string }) => <span className={`inline-flex items-center whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium ${PILL[s] ?? 'bg-slate-100 text-slate-600'}`}>{s}</span>
 const when = (at: string) => new Date(/(Z|[+-]\d{2}:?\d{2})$/i.test(at) ? at : at + 'Z').toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -17,7 +17,6 @@ type Extra = {
   supervisor?: string | null; notes?: string | null; reviewedAt?: string | null; reviewedBy?: string | null
   activityDetails?: { description: string; quantity?: string | null; location?: string | null }[]
   photos?: { url: string; caption?: string | null }[]
-  work?: { itemNo: number; description: string; unit: string; quantity: number; amount: number }[]
   costs?: { category: string; description: string; amount: number }[]
 }
 type EquipExtra = { kind?: string | null; tripsSand?: number | null; tripsStones?: number | null; fuelOpening?: number | null; rateSnapshot?: number | null; rateSource?: string | null }
@@ -51,6 +50,143 @@ const Portal = ({ children }: { children: React.ReactNode }) => createPortal(chi
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
 const row = 'border-b border-slate-100 last:border-0', foot = 'border-t border-slate-300 font-semibold'
 
+type VerifyWorkLine = {
+  id: number
+  itemNo: number
+  description: string
+  unit: string
+  quantity: number
+  verifiedQuantity: number
+  remainingQuantity: number
+  verificationHistory: {
+    id: number
+    verifiedQuantity: number
+    verificationDate: string
+    verifiedBy: string
+    notes: string | null
+  }[]
+}
+
+function WorkVerificationPanel({ code, status, work }: {
+  code: string
+  status: string
+  work: VerifyWorkLine
+}) {
+  const queryClient = useQueryClient()
+  const [quantity, setQuantity] = useState('')
+  const [verificationDate, setVerificationDate] = useState(() => {
+    const today = new Date()
+    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  })
+  const [notes, setNotes] = useState('')
+
+  const mutation = useMutation({
+    mutationFn: () => verifyReportWork(code, work.id, {
+      verifiedQuantity: Number(quantity),
+      verificationDate,
+      notes: notes.trim() || undefined,
+    }),
+    onSuccess: async () => {
+      setQuantity('')
+      setNotes('')
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['report', code] }),
+        queryClient.invalidateQueries({ queryKey: ['reports'] }),
+        queryClient.invalidateQueries({ queryKey: ['boq'] }),
+        queryClient.invalidateQueries({ queryKey: ['boq-full'] }),
+      ])
+    },
+  })
+
+  const remaining = Math.max(0, Number(work.remainingQuantity) || 0)
+  const entered = Number(quantity)
+  const invalidQuantity = !quantity || !Number.isFinite(entered) || entered <= 0 || entered > remaining
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+      <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs">
+        <span className="text-slate-500">Reported: <b className="text-slate-800">{num(work.quantity)} {work.unit}</b></span>
+        <span className="text-slate-500">Verified: <b className="text-slate-800">{num(work.verifiedQuantity)} {work.unit}</b></span>
+        <span className="text-slate-500">Remaining: <b className="text-slate-800">{num(remaining)} {work.unit}</b></span>
+      </div>
+
+      {status === 'Approved' && remaining > 0 && (
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <label className="block text-xs font-medium text-slate-600">
+            Quantity to verify ({work.unit})
+            <input
+              type="number"
+              min="0"
+              max={remaining}
+              step="any"
+              value={quantity}
+              onChange={e => setQuantity(e.target.value)}
+              className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
+              placeholder={`Maximum ${num(remaining)}`}
+            />
+          </label>
+          <label className="block text-xs font-medium text-slate-600">
+            Verification date
+            <input
+              type="date"
+              value={verificationDate}
+              onChange={e => setVerificationDate(e.target.value)}
+              max={new Date().toLocaleDateString('en-CA')}
+              className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
+            />
+          </label>
+          <label className="block text-xs font-medium text-slate-600 sm:col-span-2">
+            Notes (optional)
+            <textarea
+              value={notes}
+              onChange={e => setNotes(e.target.value)}
+              rows={2}
+              maxLength={2000}
+              className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
+              placeholder="Add verification notes..."
+            />
+          </label>
+          <div className="sm:col-span-2">
+            <button
+              type="button"
+              disabled={invalidQuantity || !verificationDate || mutation.isPending}
+              onClick={() => mutation.mutate()}
+              className="inline-flex items-center gap-2 rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Check size={16} />
+              {mutation.isPending ? 'Verifying...' : 'Verify quantity'}
+            </button>
+          </div>
+          {mutation.error && (
+            <p className="text-xs text-red-600 sm:col-span-2">{errMsg(mutation.error)}</p>
+          )}
+        </div>
+      )}
+
+      {status === 'Approved' && remaining <= 0 && (
+        <p className="mt-3 text-xs font-medium text-green-700">All reported quantity has been verified.</p>
+      )}
+
+      {work.verificationHistory.length > 0 && (
+        <div className="mt-4 border-t border-slate-200 pt-3">
+          <p className="mb-2 text-xs font-semibold text-slate-700">Verification history</p>
+          <div className="space-y-2">
+            {work.verificationHistory.map(v => (
+              <div key={v.id} className="rounded-lg bg-white px-3 py-2 text-xs">
+                <div className="flex flex-wrap justify-between gap-2">
+                  <span className="font-medium text-slate-800">{num(v.verifiedQuantity)} {work.unit}</span>
+                  <span className="text-slate-500">{v.verificationDate}</span>
+                </div>
+                <p className="mt-1 text-slate-500">Verified by {v.verifiedBy}</p>
+                {v.notes && <p className="mt-1 text-slate-600">{v.notes}</p>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
 function ReportView({ code, onClose, onAction }: { code: string; onClose: () => void; onAction?: (a: 'approve' | 'return' | 'resubmit') => void }) {
   const rep = useQuery({ queryKey: ['report', code], queryFn: () => getReport(code) }), hist = useQuery({ queryKey: ['report-history', code], queryFn: () => getHistory(code) })
   useEffect(() => { // lock the page behind the dialog and let Escape close it
@@ -75,7 +211,7 @@ function ReportView({ code, onClose, onAction }: { code: string; onClose: () => 
       <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 px-6 py-4 sm:px-8">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3"><h2 className="text-lg font-semibold text-slate-900">{code}</h2>{d && <StatusPill s={d.status} />}</div>
-          {d && <p className="mt-0.5 line-clamp-1 break-words text-sm capitalize text-slate-500">{d.projectName.toLowerCase()}{d.site ? ` · ${d.site}` : ''}</p>}
+          {d && <p className="mt-0.5 line-clamp-1 break-words text-sm capitalize text-slate-500">{d.projectName.toLowerCase()}{d.site ? ` Â· ${d.site}` : ''}</p>}
         </div>
         <button onClick={onClose} aria-label="Close" className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><X size={18} /></button></div>
 
@@ -90,28 +226,31 @@ function ReportView({ code, onClose, onAction }: { code: string; onClose: () => 
           <div>
             <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
               <Fact k="Date" v={dmy(d.date)} />
-              <Fact k="Working hours" v={<>{d.startTime ? `${d.startTime} – ${d.endTime || '…'}` : '–'}{span ? <span className="ml-1.5 text-xs font-normal text-slate-500">· {span} h</span> : null}</>} />
-              <Fact k="Site" v={d.site || '–'} />
-              <Fact k="Supervisor" v={<span className="capitalize">{d.supervisor?.toLowerCase() || '–'}</span>} />
+              <Fact k="Working hours" v={<>{d.startTime ? `${d.startTime} â€“ ${d.endTime || 'â€¦'}` : 'â€“'}{span ? <span className="ml-1.5 text-xs font-normal text-slate-500">Â· {span} h</span> : null}</>} />
+              <Fact k="Site" v={d.site || 'â€“'} />
+              <Fact k="Supervisor" v={<span className="capitalize">{d.supervisor?.toLowerCase() || 'â€“'}</span>} />
             </dl>
-            {d.reviewedBy && <p className="mt-4 text-xs text-slate-500">Reviewed by <b className="font-medium text-slate-700">{d.reviewedBy}</b>{d.reviewedAt && ` · ${when(d.reviewedAt)}`}</p>}
+            {d.reviewedBy && <p className="mt-4 text-xs text-slate-500">Reviewed by <b className="font-medium text-slate-700">{d.reviewedBy}</b>{d.reviewedAt && ` Â· ${when(d.reviewedAt)}`}</p>}
           </div>
 
           <Sec t="Work done" aside={acts.length ? `${acts.length} ${acts.length === 1 ? 'task' : 'tasks'}` : undefined}>{acts.length === 0 ? <None /> :
             <ol className="space-y-3">{acts.map((a, i) => <li key={i} className="flex gap-3"><span className="tnum w-5 shrink-0 pt-px text-right text-sm font-semibold text-brand">{i + 1}.</span>
               <span className="min-w-0"><span className="break-words text-slate-800">{a.description}</span>
-                {(a.quantity || a.location) && <span className="mt-0.5 block text-xs text-slate-500">{[a.quantity && `Quantity: ${a.quantity}`, a.location && `Location: ${a.location}`].filter(Boolean).join(' · ')}</span>}</span></li>)}</ol>}
+                {(a.quantity || a.location) && <span className="mt-0.5 block text-xs text-slate-500">{[a.quantity && `Quantity: ${a.quantity}`, a.location && `Location: ${a.location}`].filter(Boolean).join(' Â· ')}</span>}</span></li>)}</ol>}
             {!!d.work?.length && <div className="mt-5"><Sub t="Bill of quantities items completed" /><Scroll><table className="w-full min-w-[28rem] text-sm"><thead><tr><th className={th}>Item</th><th className={th}>Description</th><th className={th}>Quantity</th><th className={th}>Amount</th></tr></thead>
-              <tbody>{d.work.map((w, i) => <tr key={i} className={row}><td className={td}>{w.itemNo}</td><td className={td}>{w.description}</td><td className={`${td} tnum`}>{num(w.quantity)} {w.unit}</td><td className={`${td} tnum font-medium`}>{num(w.amount)} RWF</td></tr>)}</tbody></table></Scroll></div>}</Sec>
+              <tbody>{d.work.map((w, i) => <tr key={i} className={row}><td className={td}>{w.itemNo}</td><td className={td}>{w.description}</td><td className={`${td} tnum`}>{num(w.quantity)} {w.unit}</td><td className={`${td} tnum font-medium`}>{num(w.amount)} RWF</td></tr>)}</tbody></table></Scroll></div>}
+            {!!d.work?.length && <div className="mt-4 space-y-3">{d.work.map(w => (
+              <WorkVerificationPanel key={w.id} code={code} status={d.status} work={w} />
+            ))}</div>}</Sec>
 
           <Sec t="Equipment used" aside={eq.length ? `${eq.length}` : undefined}>{eq.length === 0 ? <None /> : <Scroll><table className="w-full min-w-[40rem] text-sm"><thead><tr><th className={th}>Equipment</th><th className={th}>Hours / trips</th><th className={th}>Saved rate</th><th className={th}>Received</th><th className={th}>Used</th><th className={th}>Balance</th></tr></thead>
             <tbody>{eq.map((e, i) => { const kind = e.kind || 'Machine', tool = kind === 'Tool', truck = kind === 'Truck'
-              return <tr key={i} className={row}><td className={td}><div className="font-medium capitalize text-slate-900">{e.name.toLowerCase()}</div><div className="text-xs capitalize text-slate-500">{kind}{e.details ? ` · ${e.details}` : ''}</div></td>
-                <td className={`${td} tnum`}>{tool ? '–' : truck ? `Sand ${e.tripsSand ?? 0} · Stones ${e.tripsStones ?? 0}` : `${num(e.hours)} h`}</td>
+              return <tr key={i} className={row}><td className={td}><div className="font-medium capitalize text-slate-900">{e.name.toLowerCase()}</div><div className="text-xs capitalize text-slate-500">{kind}{e.details ? ` Â· ${e.details}` : ''}</div></td>
+                <td className={`${td} tnum`}>{tool ? 'â€“' : truck ? `Sand ${e.tripsSand ?? 0} Â· Stones ${e.tripsStones ?? 0}` : `${num(e.hours)} h`}</td>
                 <td className={`${td} text-xs text-slate-600`}>{savedRate(e.rateSnapshot, e.rateSource, 'hr')}</td>
-                <td className={`${td} tnum`}>{tool ? '–' : `${num(e.fuelReceived)} L`}</td>
+                <td className={`${td} tnum`}>{tool ? 'â€“' : `${num(e.fuelReceived)} L`}</td>
                 <td className={`${td} tnum`}>{num(e.fuelUsed)} L</td>
-                <td className={`${td} tnum ${!tool && Number(e.fuelBalance) < 0 ? 'font-semibold text-red-600' : ''}`}>{tool ? '–' : `${num(e.fuelBalance)} L`}</td></tr> })}</tbody>
+                <td className={`${td} tnum ${!tool && Number(e.fuelBalance) < 0 ? 'font-semibold text-red-600' : ''}`}>{tool ? 'â€“' : `${num(e.fuelBalance)} L`}</td></tr> })}</tbody>
             <tfoot><tr className={foot}><td className={td}>Total</td><td className={`${td} tnum`}>{num(machineHrs)} h</td><td className={td} /><td className={`${td} tnum`}>{num(sum(eq.map(e => e.fuelReceived)))} L</td><td className={`${td} tnum`}>{num(sum(eq.map(e => e.fuelUsed)))} L</td><td className={td} /></tr></tfoot></table></Scroll>}</Sec>
 
           <Sec t="Casual workers" aside={d.workers.length ? `${headcount} people` : undefined}>{d.workers.length === 0 ? <None /> : <Scroll><table className="w-full min-w-[26rem] text-sm"><thead><tr><th className={th}>Category</th><th className={th}>People</th><th className={th}>Wage per day</th><th className={th}>Line total</th></tr></thead>
@@ -131,8 +270,8 @@ function ReportView({ code, onClose, onAction }: { code: string; onClose: () => 
           <Sec t="Site photos" aside={d.photos?.length ? `${d.photos.length}` : undefined}>{d.photos?.length ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{d.photos.map((p, i) => <figure key={i} className="min-w-0"><a href={p.url} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg border border-slate-200 bg-slate-100"><img src={p.url} alt={p.caption || `Site photo ${i + 1}`} loading="lazy" className="h-32 w-full object-cover" /></a>
             {p.caption && <figcaption className="mt-1.5 break-words text-xs text-slate-500">{p.caption}</figcaption>}</figure>)}</div> : <None t="No photos" />}</Sec>
 
-          <Sec t="History">{hist.isLoading ? <p className="text-slate-500">Loading…</p> : <ul className="space-y-3">{hist.data?.map((e, i) => <li key={i} className="flex gap-3"><span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${DOT[e.action] ?? 'bg-slate-400'}`} />
-            <div className="min-w-0"><span className="font-medium text-slate-900">{LABEL[e.action] ?? e.action}</span><span className="text-xs text-slate-500"> · {e.by ?? 'unknown'} · {when(e.at)}</span>{e.note && <p className="mt-1 break-words text-slate-600">{e.note}</p>}</div></li>)}</ul>}</Sec>
+          <Sec t="History">{hist.isLoading ? <p className="text-slate-500">Loadingâ€¦</p> : <ul className="space-y-3">{hist.data?.map((e, i) => <li key={i} className="flex gap-3"><span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${DOT[e.action] ?? 'bg-slate-400'}`} />
+            <div className="min-w-0"><span className="font-medium text-slate-900">{LABEL[e.action] ?? e.action}</span><span className="text-xs text-slate-500"> Â· {e.by ?? 'unknown'} Â· {when(e.at)}</span>{e.note && <p className="mt-1 break-words text-slate-600">{e.note}</p>}</div></li>)}</ul>}</Sec>
         </div>}
       </div>
 
@@ -151,7 +290,7 @@ const tbl = (heads: string[], rows: unknown[][]) => rows.length ? `<table><thead
 async function downloadReport(code: string) {
   const w = window.open('', '_blank')
   if (!w) throw new Error('Your browser blocked the download window. Allow pop-ups for this site and try again.')
-  w.document.write(`<title>Report ${esc(code)}</title><p style="font-family:sans-serif;padding:24px">Preparing report…</p>`)
+  w.document.write(`<title>Report ${esc(code)}</title><p style="font-family:sans-serif;padding:24px">Preparing reportâ€¦</p>`)
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const d: any = await getReport(code)
@@ -168,9 +307,9 @@ async function downloadReport(code: string) {
       table{width:100%;border-collapse:collapse}th{text-align:left;color:#64748b;font-weight:500;font-size:11px;padding:6px 8px;border-bottom:1px solid #e2e8f0}
       td{padding:7px 8px;border-bottom:1px solid #f1f5f9}.none{color:#94a3b8}ol{margin:0;padding-left:20px}
       @media print{body{margin:14mm}}</style></head><body>
-      <h1>Report ${esc(code)}</h1><p class="sub">${esc(d.projectName)} · ${esc(d.status)}</p>
-      <div class="grid"><div><small>Date</small>${esc(dmy(d.date))}</div><div><small>Working hours</small>${esc(d.startTime ? `${d.startTime} – ${d.endTime ?? ''}` : '–')}</div><div><small>Site</small>${esc(d.site)}</div>
-      <div><small>Supervisor</small>${esc(d.supervisor || '–')}</div><div><small>Reviewed by</small>${esc(d.reviewedBy || '–')}</div></div>
+      <h1>Report ${esc(code)}</h1><p class="sub">${esc(d.projectName)} Â· ${esc(d.status)}</p>
+      <div class="grid"><div><small>Date</small>${esc(dmy(d.date))}</div><div><small>Working hours</small>${esc(d.startTime ? `${d.startTime} â€“ ${d.endTime ?? ''}` : 'â€“')}</div><div><small>Site</small>${esc(d.site)}</div>
+      <div><small>Supervisor</small>${esc(d.supervisor || 'â€“')}</div><div><small>Reviewed by</small>${esc(d.reviewedBy || 'â€“')}</div></div>
       <h2>Work done</h2>${acts.length ? `<ol>${acts.map(a => `<li>${esc(a)}</li>`).join('')}</ol>` : '<p class="none">None recorded</p>'}
       <h2>Equipment used</h2>${tbl(['Equipment', 'Hours', 'Saved rate', 'Fuel received', 'Fuel used', 'Balance'], (d.equipment ?? []).map((e: { name: string; hours: number; rateSnapshot?: number | null; rateSource?: string | null; fuelReceived: number; fuelUsed: number; fuelBalance: number }) => [e.name, `${num(e.hours)} h`, rateLabel(e.rateSnapshot, e.rateSource, 'hr'), `${num(e.fuelReceived)} L`, `${num(e.fuelUsed)} L`, `${num(e.fuelBalance)} L`]))}
       <h2>Materials received</h2>${tbl(['Material', 'Quantity', 'Saved rate'], mats('received'))}
@@ -188,7 +327,7 @@ const Item = ({ icon: Icon, t, on, tone }: { icon: LucideIcon; t: string; on: ()
   <button type="button" role="menuitem" onClick={on} className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${tone === 'red' ? 'text-red-600 hover:bg-red-50' : tone === 'brand' ? 'font-medium text-brand hover:bg-brand/5' : 'text-slate-700 hover:bg-slate-50'}`}><Icon size={15} />{t}</button>
 type Pos = { top?: number; bottom?: number; right: number }
 
-// Row actions: View and Download stay visible, everything else (approve, return, edit, delete) lives in the ⋮ menu.
+// Row actions: View and Download stay visible, everything else (approve, return, edit, delete) lives in the â‹® menu.
 export function ReportActions({ r, onEdit, onDelete }: { r: { id: string; status: string; projectName: string }; onEdit?: () => void; onDelete?: () => void }) {
   const qc = useQueryClient(), [dlg, setDlg] = useState<'view' | 'approve' | 'return' | 'resubmit' | null>(null), [note, setNote] = useState(''), [menu, setMenu] = useState<Pos | null>(null), [dl, setDl] = useState(false)
   const done = () => { reportKeys.forEach(k => qc.invalidateQueries({ queryKey: [k] })); setDlg(null); setNote('') }

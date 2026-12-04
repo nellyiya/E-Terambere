@@ -1,4 +1,4 @@
-﻿from datetime import date, datetime
+from datetime import date, datetime
 from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, LargeBinary, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .db import Base
@@ -63,7 +63,7 @@ class BoqItem(Base):  # the project's bill of quantities, entered by Admin
     item_no: Mapped[int]
     description: Mapped[str] = mapped_column(Text)
     unit: Mapped[str] = mapped_column(String(20))
-    rate: Mapped[float] = mapped_column(Numeric(18, 2))  # RWF per unit
+    rate: Mapped[float] = mapped_column(Numeric(18, 5))  # RWF per unit
     quantity: Mapped[float | None] = mapped_column(Numeric(14, 2), nullable=True)  # contract quantity (optional)
 
 class Report(Base):  # submitted by supervisors (mobile app, later)
@@ -93,6 +93,20 @@ class ReportWork(Base):  # quantity of a BoQ item completed, as recorded in a re
     boq_item_id: Mapped[int] = mapped_column(ForeignKey("boq_items.id", ondelete="CASCADE"), index=True)
     quantity: Mapped[float] = mapped_column(Numeric(14, 2))
 
+class ReportWorkVerification(Base):
+    __tablename__ = "report_work_verifications"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_work_id: Mapped[int] = mapped_column(
+        ForeignKey("report_work.id", ondelete="RESTRICT"),
+        index=True
+    )
+    verified_quantity: Mapped[float] = mapped_column(Numeric(14, 2))
+    verification_date: Mapped[date] = mapped_column(Date, index=True)
+    verified_by: Mapped[str] = mapped_column(String(160))
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
 class CostEntry(Base):  # money spent: expenses, material, equipment, labor, subcontractor, other
     __tablename__ = "cost_entries"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -105,7 +119,7 @@ class CostEntry(Base):  # money spent: expenses, material, equipment, labor, sub
     cost_date: Mapped[date] = mapped_column(Date, index=True)
     quantity: Mapped[float | None] = mapped_column(Numeric(14, 2), nullable=True)
     unit: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    rate: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+    rate: Mapped[float | None] = mapped_column(Numeric(18, 5), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     number: Mapped[int | None] = mapped_column(nullable=True)
 
@@ -196,7 +210,7 @@ class Subcontractor(Base):  # added and managed by Admin only; never created fro
     name: Mapped[str] = mapped_column(String(160))
     scope: Mapped[str] = mapped_column(String(300))
     unit: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    rate: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+    rate: Mapped[float | None] = mapped_column(Numeric(18, 5), nullable=True)
     agreed_amount: Mapped[float] = mapped_column(Numeric(18, 2))
     start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -212,7 +226,7 @@ class SubcontractorCost(Base):  # the dated cost records that count as spending.
     description: Mapped[str] = mapped_column(Text)
     quantity: Mapped[float | None] = mapped_column(Numeric(14, 2), nullable=True)
     unit: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    rate: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+    rate: Mapped[float | None] = mapped_column(Numeric(18, 5), nullable=True)
     amount: Mapped[float] = mapped_column(Numeric(18, 2))
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -288,6 +302,7 @@ class WorkerCategory(Base):
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, onupdate=func.now(), nullable=True
     )
+
 
 
 

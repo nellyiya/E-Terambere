@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { Plus, X } from 'lucide-react'
 import ConfirmDialog from './ConfirmDialog'
 import CostFormDialog from './CostFormDialog'
-import { money, num } from './GroupTable'
+import { money, num, rateNum } from './GroupTable'
 import { errMsg } from '../lib/api'
 import { PeriodFilter, dmy, usePeriod } from '../lib/period'
 import { createSub, createSubCost, deleteSub, deleteSubCost, getSection, mgmtKeys, periodReady, updateSub, updateSubCost, type SubCost, type SubGroup, type SubInput } from '../services/managementApi'
@@ -80,7 +80,7 @@ function SubDialog({ id, sub, onClose }: { id: string; sub?: SubGroup; onClose: 
           </label>
           <label className="block text-sm">
             Rate (RWF)
-            <input type="number" min="0.01" step="0.01" value={v.rate} onChange={set('rate')} className={`${cls} ${border('rate')}`} />
+            <input type="number" min="0.01" step="0.00001" value={v.rate} onChange={set('rate')} className={`${cls} ${border('rate')}`} />
             <ErrorText field="rate" />
           </label>
         </div>
@@ -135,7 +135,7 @@ export default function ProjectSubcontractors({ id }: { id: string }) {
                   <td className="px-4 py-3">{s.scope}</td>
                   <td className="px-4 py-3">{s.unit ?? '—'}</td>
                   <td className="px-4 py-3 text-right tnum">{money(s.agreed_amount)}</td>
-                  <td className="px-4 py-3 text-right tnum">{s.rate != null ? money(s.rate) : '—'}</td>
+                  <td className="px-4 py-3 text-right tnum">{s.rate != null ? rateNum(s.rate) : '—'}</td>
                   <td className="px-4 py-3 whitespace-nowrap">
                     <button onClick={() => setDlg({ k: 'cost', s })} className="mr-3 text-brand">Add cost</button>
                     <button onClick={() => setDlg({ k: 'sub', s })} className="mr-3 text-brand">Edit</button>
