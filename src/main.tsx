@@ -9,6 +9,7 @@ import Projects from './pages/Projects'
 import Dashboard from './pages/Dashboard'
 import Supervisors from './pages/Supervisors'
 import Settings from './pages/Settings'
+import Wages from './pages/Wages'
 import SupervisorDetail from './pages/SupervisorDetail'
 import Costs from './pages/Costs'
 import Reports from './pages/Reports'
@@ -26,6 +27,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       <Route path="projects/:projectId/:tab?" element={<ProjectWorkspace />} />
       <Route path="supervisors" element={<Supervisors />} />
       <Route path="supervisors/:id" element={<SupervisorDetail />} />
+      <Route path="wages" element={<Wages />} />
       <Route path="settings" element={<Settings />} />
       <Route path="dashboard" element={<Dashboard />} />
       <Route path="project-management" element={<ProjectManagement />} />

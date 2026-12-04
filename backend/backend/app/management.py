@@ -1,9 +1,10 @@
-"""Project Management: the five-category table, the detail behind each category, review actions on daily reports,
+﻿"""Project Management: the five-category table, the detail behind each category, review actions on daily reports,
 manually managed Subcontractors, the rates Admin records, and the progress timeline.
 Everything report-based counts APPROVED reports only. Nothing here changes what a supervisor submitted."""
 import re
 from collections import defaultdict
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -127,7 +128,7 @@ def labour_groups(db: Session, pid: int, a, b) -> list[dict]:
             continue  # a role listed with nobody working that period
         rates = [dict(wage=w, person_days=v[0], amount=v[1]) for w, v in sorted(x["by_rate"].items()) if v[0]]
         out.append(dict(key=k, role=x["role"], days=len(x["dates"]), person_days=x["pd"], amount=x["amount"], rate=rates[0]["wage"] if len(rates) == 1 else None, rates=rates,
-                        calc=" + ".join(f"{r['person_days']:,} person-days × {r['wage']:,}" for r in rates) + f" = {x['amount']:,} RWF", records=[r for r in x["records"] if r["headcount"]]))
+                        calc=" + ".join(f"{r['person_days']:,} person-days Ã— {r['wage']:,}" for r in rates) + f" = {x['amount']:,} RWF", records=[r for r in x["records"] if r["headcount"]]))
     return out
 
 def material_groups(db: Session, pid: int, a, b) -> list[dict]:
@@ -215,19 +216,19 @@ def other_costs(db: Session, pid: int, a, b) -> dict:
     cats: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     for c, _ in rows:
         cats[c.category][0] += 1; cats[c.category][1] += c.amount
-    return dict(records=[dict(id=c.id, date=c.cost_date, category=c.category, description=c.description, quantity=float(c.quantity) if c.quantity is not None else None, unit=c.unit, rate=c.rate, amount=c.amount, notes=c.notes, site=sn) for c, sn in rows],
-                groups=[dict(category=k, count=v[0], amount=v[1]) for k, v in sorted(cats.items())], total=sum(c.amount for c, _ in rows))
+    return dict(records=[dict(id=c.id, number=c.number, date=c.cost_date, category=c.category, description=c.description, quantity=float(c.quantity) if c.quantity is not None else None, unit=c.unit, rate=float(c.rate) if c.rate is not None else None, amount=round(float(c.amount), 2), notes=c.notes, site=sn) for c, sn in rows],
+                groups=[dict(category=k, count=v[0], amount=round(float(v[1]), 2)) for k, v in sorted(cats.items())], total=round(float(sum(c.amount for c, _ in rows)), 2))
 
 def sub_row(c: SubcontractorCost) -> dict:
-    return dict(id=c.id, date=c.cost_date, description=c.description, quantity=float(c.quantity) if c.quantity is not None else None, unit=c.unit, rate=c.rate, amount=c.amount, notes=c.notes)
+    return dict(id=c.id, date=c.cost_date, description=c.description, quantity=float(c.quantity) if c.quantity is not None else None, unit=c.unit, rate=float(c.rate) if c.rate is not None else None, amount=round(float(c.amount), 2), notes=c.notes)
 
 def subcontractor_groups(db: Session, pid: int, a, b) -> list[dict]:
     out = []
     for s in db.scalars(select(Subcontractor).where(Subcontractor.project_id == pid).order_by(Subcontractor.name)):
         inside = [c for c in s.costs if in_period(c.cost_date, a, b)]
         spent_in, spent_all = sum(c.amount for c in inside), sum(c.amount for c in s.costs)
-        out.append(dict(id=s.id, name=s.name, scope=s.scope, agreed_amount=s.agreed_amount, start_date=s.start_date, end_date=s.end_date, status=s.status, notes=s.notes,
-                        spent_in_period=spent_in, spent_total=spent_all, remaining=s.agreed_amount - spent_all, over_agreed=spent_all > s.agreed_amount, records=[sub_row(c) for c in reversed(inside)],
+        out.append(dict(id=s.id, number=s.number, name=s.name, scope=s.scope, unit=s.unit, rate=float(s.rate) if s.rate is not None else None, agreed_amount=round(float(s.agreed_amount), 2), start_date=s.start_date, end_date=s.end_date, status=s.status, notes=s.notes,
+                        spent_in_period=round(float(spent_in), 2), spent_total=round(float(spent_all), 2), remaining=round(float(s.agreed_amount - spent_all), 2), over_agreed=spent_all > s.agreed_amount, records=[sub_row(c) for c in reversed(inside)],
                         calc=f"{len(inside)} cost record{'s' if len(inside) != 1 else ''} in this period = {spent_in:,} RWF. The agreed amount ({s.agreed_amount:,} RWF) is not counted as spent."))
     return out
 
@@ -371,14 +372,17 @@ def remove_rate(rid: int, db: Session = Depends(get_db)):
 
 # ---------------------------------------------------------------- subcontractors (added and managed by Admin only)
 class SubIn(BaseModel):
+    number: str = Field(min_length=1, max_length=50)
     name: str = Field(min_length=2, max_length=160)
     scope: str = Field(min_length=2, max_length=300)
-    agreed_amount: int = Field(gt=0, le=10**11)
+    unit: Literal["m", "m2", "m3", "kg", "Ls", "pcs"]
+    rate: Decimal = Field(gt=0, le=10**10)
+    agreed_amount: Decimal = Field(gt=0, le=10**11)
     start_date: date | None = None
     end_date: date | None = None
     status: Literal["Planned", "Active", "Completed", "Terminated"] = "Active"
     notes: str | None = Field(default=None, max_length=1000)
-    @field_validator("name", "scope")
+    @field_validator("number", "name", "scope")
     @classmethod
     def strip_text(cls, v: str):
         v = v.strip()
@@ -396,8 +400,8 @@ class SubCostIn(BaseModel):
     description: str = Field(min_length=2, max_length=200)
     quantity: float | None = Field(default=None, gt=0, le=10**9)
     unit: str | None = Field(default=None, max_length=20)
-    rate: int | None = Field(default=None, gt=0, le=10**10)
-    amount: int | None = Field(default=None, gt=0, le=10**11)
+    rate: Decimal | None = Field(default=None, gt=0, le=10**10)
+    amount: Decimal | None = Field(default=None, gt=0, le=10**11)
     notes: str | None = Field(default=None, max_length=1000)
     @field_validator("description")
     @classmethod
@@ -415,8 +419,8 @@ class SubCostIn(BaseModel):
         if self.quantity is None and self.amount is None:
             raise ValueError("enter an amount, or a quantity and a rate")
         return self
-    def total(self) -> int:
-        return round(self.quantity * self.rate) if self.quantity is not None else int(self.amount)
+    def total(self) -> Decimal:
+        return (Decimal(str(self.quantity)) * self.rate).quantize(Decimal("0.01")) if self.quantity is not None else self.amount
 
 def find_sub(db: Session, sid: int) -> Subcontractor:
     s = db.get(Subcontractor, sid)
@@ -424,23 +428,27 @@ def find_sub(db: Session, sid: int) -> Subcontractor:
         raise HTTPException(404, "Subcontractor not found.")
     return s
 
-def sub_dup(db: Session, pid: int, name: str, except_id: int | None = None):
+def sub_dup(db: Session, pid: int, number: str, name: str, except_id: int | None = None):
     q = select(Subcontractor.id).where(Subcontractor.project_id == pid, func.lower(Subcontractor.name) == name.strip().lower())
     if except_id: q = q.where(Subcontractor.id != except_id)
     if db.scalar(q):
         raise HTTPException(409, "This project already has a subcontractor with that name.")
+    nq = select(Subcontractor.id).where(Subcontractor.project_id == pid, func.lower(Subcontractor.number) == number.strip().lower())
+    if except_id: nq = nq.where(Subcontractor.id != except_id)
+    if db.scalar(nq):
+        raise HTTPException(409, "This project already has that subcontractor number.")
 
 @router.post("/projects/{code}/subcontractors", status_code=201)
 def add_sub(code: str, body: SubIn, db: Session = Depends(get_db)):
-    p = find_project(db, code); sub_dup(db, p.id, body.name)
-    s = Subcontractor(project_id=p.id, name=body.name, scope=body.scope, agreed_amount=body.agreed_amount, start_date=body.start_date, end_date=body.end_date, status=body.status, notes=(body.notes or "").strip() or None)
+    p = find_project(db, code); sub_dup(db, p.id, body.number, body.name)
+    s = Subcontractor(project_id=p.id, number=body.number.strip(), name=body.name, scope=body.scope, unit=body.unit, rate=body.rate, agreed_amount=body.agreed_amount)
     db.add(s); db.commit()
     return {"id": s.id}
 
 @router.put("/subcontractors/{sid}")
 def edit_sub(sid: int, body: SubIn, db: Session = Depends(get_db)):
-    s = find_sub(db, sid); sub_dup(db, s.project_id, body.name, sid)
-    s.name, s.scope, s.agreed_amount, s.start_date, s.end_date, s.status, s.notes = body.name, body.scope, body.agreed_amount, body.start_date, body.end_date, body.status, (body.notes or "").strip() or None
+    s = find_sub(db, sid); sub_dup(db, s.project_id, body.number, body.name, sid)
+    s.number, s.name, s.scope, s.unit, s.rate, s.agreed_amount = body.number.strip(), body.name, body.scope, body.unit, body.rate, body.agreed_amount
     db.commit()
     return {"id": s.id}
 
@@ -589,7 +597,7 @@ def project_progress(code: str, db: Session = Depends(get_db)):
         cum += float(v)
         timeline.append(dict(date=d, work_value=int(round(float(v))), cumulative=int(round(cum)), progress=min(100, round(cum * 100 / p.contract_value)) if p.contract_value else 0, reports=n))
     by_status = {k: v for k, v in db.execute(select(Report.status, func.count()).where(Report.project_id == p.id).group_by(Report.status)).all()}
-    # financial progress: use cost_events — the single source of truth used by dashboard and analytics
+    # financial progress: use cost_events â€” the single source of truth used by dashboard and analytics
     events = cost_events(db, [p.id])
     total_costs = sum(amt for _, _, _, amt in events)
     fin_pct = fin_progress(p.contract_value, total_costs)  # same function as the project header, list and dashboard
@@ -609,3 +617,9 @@ def project_progress(code: str, db: Session = Depends(get_db)):
         "financial": {"total_costs": total_costs, "budget": p.contract_value, "remaining": p.contract_value - total_costs, "pct": fin_pct},
         "time": {"start_date": p.start_date, "end_date": p.end_date, "total_days": total_days, "elapsed": elapsed, "remaining": remaining, "pct": time_pct},
     }
+
+
+
+
+
+

@@ -1,7 +1,8 @@
-import re
+﻿import re
 import uuid
 from collections import defaultdict
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File, Form
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -11,7 +12,7 @@ from .auth import admin_only
 from .db import get_db
 from .costing import APPROVED, CATEGORIES, cost_events, period_args, require_approved_report, totals_by_project
 from .security import hash_password, now, password_problems, verify_password
-from .models import AdminSettings, AdminUser, BoqItem, BoqSection, BoqSubsection, BoqVerifiedProgress, CostEntry, Project, ProjectSupervisor, Report, ReportActivity, ReportEquipment, ReportEvent, ReportMaterial, ReportPhoto, ReportWork, ReportWorker, Site, Supervisor
+from .models import AdminSettings, AdminUser, BoqItem, BoqSection, BoqSubsection, BoqVerifiedProgress, CostEntry, Project, ProjectSupervisor, Report, ReportActivity, ReportEquipment, ReportEvent, ReportMaterial, ReportPhoto, ReportWork, ReportWorker, Site, Supervisor, WorkerCategory
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin_only)])
 Status = Literal["Planning", "Active", "On Hold", "Completed"]
@@ -55,7 +56,7 @@ class BoqIn(BaseModel):
     item_no: int = Field(gt=0)
     description: str = Field(min_length=2)
     unit: str = Field(min_length=1, max_length=20)
-    rate: int = Field(gt=0, le=10**10)
+    rate: Decimal = Field(gt=0, le=10**10)
     quantity: float | None = Field(default=None, ge=0, le=10**9)
     section_id: int | None = None
     subsection_id: int | None = None
@@ -102,7 +103,7 @@ def stats(db: Session, ids: list[int]) -> dict[int, dict]:
     approved = q(select(Report.project_id, func.count()).where(Report.project_id.in_(ids), Report.status == APPROVED).group_by(Report.project_id))
     sites = q(select(Site.project_id, func.count()).where(Site.project_id.in_(ids)).group_by(Site.project_id))
     parts = totals_by_project(cost_events(db, ids))
-    return {i: dict(earned=int(round(earned.get(i) or 0)), spent=sum(parts[i].values()) if i in parts else 0, parts=dict(parts[i]) if i in parts else {}, reports=reports.get(i, 0), approved=approved.get(i, 0), sites=sites.get(i, 0)) for i in ids}
+    return {i: dict(earned=float(earned.get(i) or 0), spent=sum(parts[i].values()) if i in parts else 0, parts=dict(parts[i]) if i in parts else {}, reports=reports.get(i, 0), approved=approved.get(i, 0), sites=sites.get(i, 0)) for i in ids}
 
 def project_out(p: Project, s: dict) -> dict:
     return dict(id=p.code, name=p.name, project_type=p.project_type, client=p.client, consultant=p.consultant, location=p.location or p.district, start_date=p.start_date, end_date=p.end_date,
@@ -297,9 +298,9 @@ def boq_out(
         section_name=section.name if section else None,
         subsection_name=subsection.name if subsection else None,
         quantity_done=float(done),
-        amount_done=int(round(done * item.rate)),
+        amount_done=round(done * float(item.rate), 2),
         verified_quantity=float(verified_done),
-        verified_amount=int(round(verified_done * item.rate)),
+        verified_amount=round(float(verified_done) * float(item.rate), 2),
         reports=reports,
     )
 
@@ -843,7 +844,15 @@ def prepare_report(db: Session, body: ReportIn):
 def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn):
     db.execute(delete(ReportWork).where(ReportWork.report_id == rep.id))
     db.execute(delete(CostEntry).where(CostEntry.report_id == rep.id))
-    for tbl in (ReportActivity, ReportEquipment, ReportMaterial, ReportWorker):
+    existing_workers = db.scalars(
+        select(ReportWorker).where(ReportWorker.report_id == rep.id)
+    ).all()
+    previous_rates = {
+        row.role.strip().casefold(): row.daily_wage
+        for row in existing_workers
+    }
+
+    for tbl in (ReportActivity, ReportEquipment, ReportMaterial):
         db.execute(delete(tbl).where(tbl.report_id == rep.id))
     for a in body.activities:
         db.add(ReportActivity(
@@ -868,7 +877,46 @@ def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn)
             fuel_balance=calculated_balance,
         ))
     for m in body.materials: db.add(ReportMaterial(report_id=rep.id, kind=m.kind, name=m.name.strip(), quantity=m.quantity, unit=m.unit.strip()))
-    for w in body.workers: db.add(ReportWorker(report_id=rep.id, role=w.role.strip(), headcount=w.headcount, daily_wage=w.daily_wage))
+    active_categories = db.scalars(
+        select(WorkerCategory).where(WorkerCategory.is_active.is_(True))
+    ).all()
+    categories_by_name = {
+        category.name.strip().casefold(): category
+        for category in active_categories
+    }
+
+    db.execute(delete(ReportWorker).where(ReportWorker.report_id == rep.id))
+    seen_roles = set()
+    for w in body.workers:
+        role = w.role.strip()
+        role_key = role.casefold()
+
+        if role_key in seen_roles:
+            raise HTTPException(400, f"Duplicate worker category: {role}.")
+        seen_roles.add(role_key)
+
+        if role_key in previous_rates:
+            saved_role = next(
+                row.role for row in existing_workers
+                if row.role.strip().casefold() == role_key
+            )
+            official_rate = previous_rates[role_key]
+        else:
+            category = categories_by_name.get(role_key)
+            if not category:
+                raise HTTPException(
+                    400,
+                    f"'{role}' is not an active worker category. Refresh the category list.",
+                )
+            saved_role = category.name
+            official_rate = category.daily_wage
+
+        db.add(ReportWorker(
+            report_id=rep.id,
+            role=saved_role,
+            headcount=w.headcount,
+            daily_wage=official_rate,
+        ))
     for w in body.work:
         db.add(ReportWork(report_id=rep.id, boq_item_id=w.boq_item_id, quantity=w.quantity))
 
@@ -903,7 +951,7 @@ def report_detail(db: Session, r: Report, base: str = "") -> dict:  # base: the 
     costs = db.scalars(select(CostEntry).where(CostEntry.report_id == r.id).order_by(CostEntry.id)).all()
     return dict(id=r.code, project=p.code, project_name=p.name, site=site.name, supervisor_id=r.supervisor_id, supervisor=sup.name if sup else None, report_date=r.report_date,
                 activity=r.activity, status=r.status, notes=r.notes, return_note=r.return_note, reviewed_at=r.reviewed_at, reviewed_by=r.reviewed_by,
-                work=[dict(boq_item_id=i, item_no=n, description=d, unit=u, rate=rt, quantity=float(q), amount=int(round(float(q) * rt))) for i, n, d, u, rt, q in work],
+                work=[dict(boq_item_id=i, item_no=n, description=d, unit=u, rate=rt, quantity=float(q), amount=round(float(q) * float(rt), 2)) for i, n, d, u, rt, q in work],
                 costs=[dict(category=c.category, description=c.description, amount=c.amount) for c in costs],
                 start_time=r.start_time, end_time=r.end_time, challenge=r.challenge,
                 activities=[a.description for a in db.scalars(select(ReportActivity).where(ReportActivity.report_id == r.id).order_by(ReportActivity.id))],
@@ -1033,8 +1081,8 @@ def work_done(project: str | None = None, site: str | None = None, date_from: da
     total = db.scalar(select(func.count()).select_from(sub)) or 0
     amount = db.scalar(select(func.coalesce(func.sum(sub.c.amount), 0))) or 0
     rows = db.execute(base.order_by(Project.code, BoqItem.item_no).offset((page - 1) * size).limit(size)).all()
-    return {"items": [dict(project_id=r.project_id, project_name=r.project_name, item_no=r.item_no, description=r.description, unit=r.unit, quantity=float(r.quantity), rate=r.rate, amount=int(round(r.amount))) for r in rows],
-            "total": total, "total_amount": int(round(amount)), "page": page, "size": size}
+    return {"items": [dict(project_id=r.project_id, project_name=r.project_name, item_no=r.item_no, description=r.description, unit=r.unit, quantity=float(r.quantity), rate=float(r.rate), amount=round(float(r.amount), 2)) for r in rows],
+            "total": total, "total_amount": round(float(amount), 2), "page": page, "size": size}
 
 # ---------- finance
 def finance_of(p: Project, s: dict) -> dict:
@@ -1082,13 +1130,14 @@ def dashboard(db: Session = Depends(get_db)):
 
 # ---------- Other Costs: entered by hand by Admin (never created from reports)
 class CostIn(BaseModel):
+    number: int | None = Field(default=None, ge=1)
     category: str = Field(min_length=2, max_length=40)
     description: str = Field(min_length=2, max_length=200)
     cost_date: date
     quantity: float | None = Field(default=None, gt=0, le=10**9)
     unit: str | None = Field(default=None, max_length=20)
-    rate: int | None = Field(default=None, gt=0, le=10**10)
-    amount: int | None = Field(default=None, gt=0, le=10**11)
+    rate: Decimal | None = Field(default=None, gt=0, le=10**10)
+    amount: Decimal | None = Field(default=None, gt=0, le=10**11)
     notes: str | None = Field(default=None, max_length=1000)
     site: str | None = None
     @field_validator("category", "description")
@@ -1107,11 +1156,11 @@ class CostIn(BaseModel):
         if self.quantity is None and self.amount is None:
             raise ValueError("enter an amount, or a quantity and a rate")
         return self
-    def total(self) -> int:  # quantity x rate when both are given, otherwise the amount typed
-        return round(self.quantity * self.rate) if self.quantity is not None else int(self.amount)
+    def total(self) -> Decimal:  # quantity x rate when both are given, otherwise the amount typed
+        return (Decimal(str(self.quantity)) * self.rate).quantize(Decimal("0.01")) if self.quantity is not None else self.amount
 
 def cost_row(c: CostEntry, site: str | None) -> dict:
-    return dict(id=c.id, date=c.cost_date, category=c.category, description=c.description, quantity=float(c.quantity) if c.quantity is not None else None, unit=c.unit, rate=c.rate, amount=c.amount, notes=c.notes, site=site)
+    return dict(id=c.id, number=c.number, date=c.cost_date, category=c.category, description=c.description, quantity=float(c.quantity) if c.quantity is not None else None, unit=c.unit, rate=float(c.rate) if c.rate is not None else None, amount=round(float(c.amount), 2), notes=c.notes, site=site)
 
 def cost_site(db: Session, p: Project, name: str | None) -> Site | None:
     if not name:
@@ -1136,7 +1185,7 @@ def list_costs(code: str, category: str | None = None, period: dict = Depends(pe
     total = db.scalar(select(func.count()).select_from(CostEntry).where(*cond)) or 0
     amount = db.scalar(select(func.coalesce(func.sum(CostEntry.amount), 0)).where(*cond)) or 0
     rows = db.execute(select(CostEntry, Site.name).outerjoin(Site, Site.id == CostEntry.site_id).where(*cond).order_by(CostEntry.cost_date.desc(), CostEntry.id.desc()).offset((page - 1) * size).limit(size)).all()
-    return {"items": [cost_row(c, sn) for c, sn in rows], "total": total, "total_amount": int(amount), "page": page, "size": size}
+    return {"items": [cost_row(c, sn) for c, sn in rows], "total": total, "total_amount": round(float(amount), 2), "page": page, "size": size}
 
 @router.post("/projects/{code}/costs", status_code=201)
 def create_cost(code: str, body: CostIn, db: Session = Depends(get_db)):
@@ -1144,7 +1193,7 @@ def create_cost(code: str, body: CostIn, db: Session = Depends(get_db)):
     require_approved_report(db, p.id)
     site = cost_site(db, p, body.site)
     check_cost_date(body.cost_date)
-    c = CostEntry(project_id=p.id, site_id=site.id if site else None, category=body.category, description=body.description.strip(), amount=body.total(), cost_date=body.cost_date,
+    c = CostEntry(project_id=p.id, site_id=site.id if site else None, number=body.number, category=body.category, description=body.description.strip(), amount=body.total(), cost_date=body.cost_date,
                   quantity=body.quantity, unit=(body.unit or "").strip() or None, rate=body.rate, notes=(body.notes or "").strip() or None)
     db.add(c); db.commit()
     return cost_row(c, site.name if site else None)
@@ -1161,7 +1210,7 @@ def update_cost(cid: int, body: CostIn, db: Session = Depends(get_db)):
     require_approved_report(db, c.project_id)
     site = cost_site(db, db.get(Project, c.project_id), body.site)
     check_cost_date(body.cost_date)
-    c.site_id, c.category, c.description, c.amount, c.cost_date = (site.id if site else None), body.category, body.description.strip(), body.total(), body.cost_date
+    c.site_id, c.number, c.category, c.description, c.amount, c.cost_date = (site.id if site else None), body.number, body.category, body.description.strip(), body.total(), body.cost_date
     c.quantity, c.unit, c.rate, c.notes = body.quantity, (body.unit or "").strip() or None, body.rate, (body.notes or "").strip() or None
     db.commit()
     return cost_row(c, site.name if site else None)
@@ -1169,6 +1218,84 @@ def update_cost(cid: int, body: CostIn, db: Session = Depends(get_db)):
 @router.delete("/costs/{cid}", status_code=204)
 def delete_cost(cid: int, db: Session = Depends(get_db)):
     db.delete(find_cost(db, cid)); db.commit()
+
+
+class WorkerCategoryIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    daily_wage: int = Field(gt=0, le=10**7)
+    is_active: bool = True
+
+
+def worker_category_row(category: WorkerCategory):
+    return {
+        "id": category.id,
+        "name": category.name,
+        "daily_wage": category.daily_wage,
+        "is_active": category.is_active,
+    }
+
+
+@router.get("/wage-categories")
+def list_wage_categories(db: Session = Depends(get_db)):
+    categories = db.scalars(
+        select(WorkerCategory).order_by(WorkerCategory.name)
+    ).all()
+    return [worker_category_row(category) for category in categories]
+
+
+@router.post("/wage-categories", status_code=201)
+def create_wage_category(body: WorkerCategoryIn, db: Session = Depends(get_db)):
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "Category name cannot be blank.")
+
+    duplicate = db.scalar(
+        select(WorkerCategory).where(func.lower(WorkerCategory.name) == name.lower())
+    )
+    if duplicate:
+        raise HTTPException(409, "A category with this name already exists.")
+
+    category = WorkerCategory(
+        name=name,
+        daily_wage=body.daily_wage,
+        is_active=body.is_active,
+    )
+    db.add(category)
+    db.commit()
+    db.refresh(category)
+    return worker_category_row(category)
+
+
+@router.put("/wage-categories/{category_id}")
+def update_wage_category(
+    category_id: int,
+    body: WorkerCategoryIn,
+    db: Session = Depends(get_db),
+):
+    category = db.get(WorkerCategory, category_id)
+    if not category:
+        raise HTTPException(404, "Wage category not found.")
+
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "Category name cannot be blank.")
+
+    duplicate = db.scalar(
+        select(WorkerCategory).where(
+            func.lower(WorkerCategory.name) == name.lower(),
+            WorkerCategory.id != category_id,
+        )
+    )
+    if duplicate:
+        raise HTTPException(409, "A category with this name already exists.")
+
+    category.name = name
+    category.daily_wage = body.daily_wage
+    category.is_active = body.is_active
+    db.commit()
+    db.refresh(category)
+    return worker_category_row(category)
+
 
 @router.get("/suggestions")  # names used in earlier reports, so the form can suggest instead of retyping
 def suggestions(db: Session = Depends(get_db)):
@@ -1218,7 +1345,7 @@ def notifications(flagged: bool = True, pending: bool = False, db: Session = Dep
         return []
     rows = db.execute(select(Report, Project.code, Project.name, Site.name).join(Project, Project.id == Report.project_id).join(Site, Site.id == Report.site_id)
                       .where(Report.status.in_(statuses)).order_by(Report.report_date.desc(), Report.id.desc()).limit(15)).all()
-    return [dict(id=r.code, kind=r.status.lower(), title="Report returned for correction" if r.status == "Returned" else "Report awaiting review", text=f"{r.code} Â· {pn}, {sn}", date=r.report_date, project_id=pc) for r, pc, pn, sn in rows]
+    return [dict(id=r.code, kind=r.status.lower(), title="Report returned for correction" if r.status == "Returned" else "Report awaiting review", text=f"{r.code} Ã‚Â· {pn}, {sn}", date=r.report_date, project_id=pc) for r, pc, pn, sn in rows]
 
 # ---------- settings (profile, organization, notification choices)
 class SettingsIn(BaseModel):
@@ -1256,3 +1383,8 @@ def put_settings(body: SettingsIn, db: Session = Depends(get_db), admin: AdminUs
     r.notify_flagged, r.notify_new_report, r.notify_weekly = body.notify_flagged, body.notify_new_report, body.notify_weekly
     db.commit()
     return settings_out(r, admin.email)
+
+
+
+
+

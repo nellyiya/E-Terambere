@@ -40,6 +40,7 @@ NEW_COLUMNS = {
         ("must_change_password", "BOOLEAN NOT NULL DEFAULT FALSE"),
     ],
     "reports": [
+        ("number", "INTEGER"),
         ("start_time", "VARCHAR(5)"),
         ("end_time", "VARCHAR(5)"),
         ("challenge", "TEXT"),
@@ -52,6 +53,7 @@ NEW_COLUMNS = {
         ("unit", "VARCHAR(20)"),
         ("rate", "BIGINT"),
         ("notes", "TEXT"),
+        ("number", "INTEGER"),
     ],
     "boq_items": [
         ("quantity", "NUMERIC(14,2)"),
@@ -84,11 +86,16 @@ NEW_COLUMNS = {
         ("rate_snapshot", "BIGINT"),
         ("rate_source", "VARCHAR(24)"),
     ],
-    "report_materials": [
+      "report_materials": [
         ("rate_snapshot", "BIGINT"),
         ("rate_source", "VARCHAR(24)"),
     ],
+    "subcontractors": [
+        ("unit", "VARCHAR(20)"),
+        ("rate", "BIGINT"),
+    ],
 }
+
 
 
 def migrate_subcontractor_columns():

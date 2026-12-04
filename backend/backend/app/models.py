@@ -1,4 +1,4 @@
-from datetime import date, datetime
+﻿from datetime import date, datetime
 from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, LargeBinary, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .db import Base
@@ -63,7 +63,7 @@ class BoqItem(Base):  # the project's bill of quantities, entered by Admin
     item_no: Mapped[int]
     description: Mapped[str] = mapped_column(Text)
     unit: Mapped[str] = mapped_column(String(20))
-    rate: Mapped[int] = mapped_column(BigInteger)  # RWF per unit
+    rate: Mapped[float] = mapped_column(Numeric(18, 2))  # RWF per unit
     quantity: Mapped[float | None] = mapped_column(Numeric(14, 2), nullable=True)  # contract quantity (optional)
 
 class Report(Base):  # submitted by supervisors (mobile app, later)
@@ -77,6 +77,7 @@ class Report(Base):  # submitted by supervisors (mobile app, later)
     activity: Mapped[str] = mapped_column(String(120))
     status: Mapped[str] = mapped_column(String(20), default="Pending")
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    number: Mapped[int | None] = mapped_column(nullable=True)
     start_time: Mapped[str | None] = mapped_column(String(5), nullable=True)  # HH:MM
     end_time: Mapped[str | None] = mapped_column(String(5), nullable=True)
     challenge: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -100,12 +101,13 @@ class CostEntry(Base):  # money spent: expenses, material, equipment, labor, sub
     report_id: Mapped[int | None] = mapped_column(ForeignKey("reports.id"), nullable=True)
     category: Mapped[str] = mapped_column(String(20), index=True)
     description: Mapped[str] = mapped_column(Text)
-    amount: Mapped[int] = mapped_column(BigInteger)
+    amount: Mapped[float] = mapped_column(Numeric(18, 2))
     cost_date: Mapped[date] = mapped_column(Date, index=True)
     quantity: Mapped[float | None] = mapped_column(Numeric(14, 2), nullable=True)
     unit: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    rate: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    rate: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    number: Mapped[int | None] = mapped_column(nullable=True)
 
 class ReportActivity(Base):  # "Work done" lines, free text with location, exactly as written on the paper form
     __tablename__ = "report_activities"
@@ -189,10 +191,13 @@ class ReportEvent(Base):  # the review history of a report: submitted, approved,
 class Subcontractor(Base):  # added and managed by Admin only; never created from reports
     __tablename__ = "subcontractors"
     id: Mapped[int] = mapped_column(primary_key=True)
+    number: Mapped[str | None] = mapped_column(String(50), nullable=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(160))
     scope: Mapped[str] = mapped_column(String(300))
-    agreed_amount: Mapped[int] = mapped_column(BigInteger)
+    unit: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    rate: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+    agreed_amount: Mapped[float] = mapped_column(Numeric(18, 2))
     start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="Active")
@@ -207,8 +212,8 @@ class SubcontractorCost(Base):  # the dated cost records that count as spending.
     description: Mapped[str] = mapped_column(Text)
     quantity: Mapped[float | None] = mapped_column(Numeric(14, 2), nullable=True)
     unit: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    rate: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    amount: Mapped[int] = mapped_column(BigInteger)
+    rate: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+    amount: Mapped[float] = mapped_column(Numeric(18, 2))
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 class ProjectRate(Base):  # a rate Admin records for a machine (per hour) or a material (per unit). Reports carry no prices, so none is ever invented
@@ -267,4 +272,22 @@ class BoqVerifiedProgress(Base):
     verification_date: Mapped[date] = mapped_column(Date, index=True)
     verified_by: Mapped[str] = mapped_column(String(160))
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    number: Mapped[int | None] = mapped_column(nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class WorkerCategory(Base):
+    __tablename__ = "worker_categories"
+    __table_args__ = (UniqueConstraint("name", name="uq_worker_categories_name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    daily_wage: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, onupdate=func.now(), nullable=True
+    )
+
+
+

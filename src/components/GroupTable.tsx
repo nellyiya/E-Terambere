@@ -1,7 +1,8 @@
-import { Fragment, useState, type ReactNode } from 'react'
+﻿import { Fragment, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 export const num = (x: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(x)
-export const money = (x: number | null) => (x === null ? 'Not recorded' : `${num(x)} RWF`)
+export const currency = (x: number) => new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(x)
+export const money = (x: number | null) => (x === null ? 'Not recorded' : `${currency(x)} RWF`)
 export interface Col<T> { h: string; cell: (g: T) => ReactNode; right?: boolean }
 // A table whose rows open to show how the figure was calculated and every record behind it.
 export function GroupTable<T extends { calc: string; records: unknown[] }>({ groups, idOf, cols, recHead, recRow, actions, empty }: {
@@ -17,3 +18,4 @@ export function GroupTable<T extends { calc: string; records: unknown[] }>({ gro
         <table className="w-full text-xs"><thead className="text-slate-500"><tr>{recHead.map(h => <th key={h} className="py-1 pr-4 text-left font-medium">{h}</th>)}</tr></thead>
           <tbody>{g.records.map((r, i) => <tr key={i} className="border-t border-slate-200">{recRow(r).map((v, j) => <td key={j} className="py-1.5 pr-4">{v}</td>)}</tr>)}</tbody></table></td></tr>}</Fragment>) })}</tbody></table>)
 }
+

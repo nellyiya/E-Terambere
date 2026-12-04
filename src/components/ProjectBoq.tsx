@@ -1,4 +1,4 @@
-
+﻿
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, X, ShieldCheck, Trash2 } from 'lucide-react'
@@ -24,6 +24,8 @@ const cls = 'mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm'
 
 const fmt = (n: number) =>
   new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(n)
+const fmtMoney = (n: number) =>
+  new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n)
 
 type ItemDialog =
   | { kind: 'add' }
@@ -102,8 +104,8 @@ function BoqDialog({
     err.unit = 'Select a valid unit.'
   }
 
-  if (!Number.isInteger(rate) || rate <= 0) {
-    err.rate = 'Enter a whole rate above 0.'
+  if (!Number.isFinite(rate) || rate <= 0) {
+    err.rate = 'Enter a valid rate above 0.'
   }
 
   if (quantity === null || !Number.isFinite(quantity) || quantity < 0) {
@@ -113,7 +115,7 @@ function BoqDialog({
   const amount =
     quantity !== null &&
     Number.isFinite(quantity) &&
-    Number.isInteger(rate) &&
+    Number.isFinite(rate) &&
     rate > 0
       ? quantity * rate
       : null
@@ -249,8 +251,8 @@ function BoqDialog({
             Rate (RWF)
             <input
               type="number"
-              min="1"
-              step="1"
+              min="0.01"
+              step="0.01"
               required
               value={v.rate}
               onChange={e => setV({ ...v, rate: e.target.value })}
@@ -495,7 +497,7 @@ function VerifyDialog({
           <p className="font-medium">{item.description}</p>
 
           <p className="mt-1 text-xs text-slate-500">
-            Item {item.itemNo} · {item.unit}
+            Item {item.itemNo} Â· {item.unit}
           </p>
 
           <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
@@ -690,21 +692,21 @@ export default function ProjectBoq({ id }: { id: string }) {
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <p className="text-xs text-slate-500">Contract BOQ value</p>
           <p className="mt-1 text-lg font-semibold">
-            {fmt(totalContract)} RWF
+            {fmtMoney(totalContract)} RWF
           </p>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <p className="text-xs text-slate-500">Reported work value</p>
           <p className="mt-1 text-lg font-semibold">
-            {fmt(totalReported)} RWF
+            {fmtMoney(totalReported)} RWF
           </p>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <p className="text-xs text-slate-500">Verified work value</p>
           <p className="mt-1 text-lg font-semibold text-emerald-700">
-            {fmt(totalVerified)} RWF
+            {fmtMoney(totalVerified)} RWF
           </p>
         </div>
       </div>
@@ -906,21 +908,21 @@ export default function ProjectBoq({ id }: { id: string }) {
                       </td>
 
                       <td className="px-3 py-3 text-slate-600">
-                        {item.sectionName || '—'}
+                        {item.sectionName || 'â€”'}
                       </td>
 
                       <td className="px-3 py-3 text-slate-600">
-                        {item.subsectionName || '—'}
+                        {item.subsectionName || 'â€”'}
                       </td>
 
                       <td className="px-3 py-3">{item.unit}</td>
 
                       <td className="px-3 py-3 text-right">
-                        {item.quantity != null ? fmt(item.quantity) : '—'}
+                        {item.quantity != null ? fmt(item.quantity) : 'â€”'}
                       </td>
 
                       <td className="px-3 py-3 text-right">
-                        {fmt(item.rate)}
+                        {fmtMoney(item.rate)}
                       </td>
 
                       <td className="px-3 py-3 text-right">
@@ -941,7 +943,7 @@ export default function ProjectBoq({ id }: { id: string }) {
                           </div>
 
                           <span className="text-xs text-slate-600">
-                            {progress != null ? `${progress}%` : '—'}
+                            {progress != null ? `${progress}%` : 'â€”'}
                           </span>
                         </div>
                       </td>
@@ -1131,6 +1133,9 @@ export default function ProjectBoq({ id }: { id: string }) {
     </div>
   )
 }
+
+
+
 
 
 

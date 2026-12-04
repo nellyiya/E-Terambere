@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, X, ImagePlus, ClipboardList, Hammer, Wrench, Truck, Package, Users, Flag, Camera, MessageSquare, type LucideIcon } from 'lucide-react'
 import ConfirmDialog from './ConfirmDialog'
 import { errMsg } from '../lib/api'
+import { getWageCategories } from '../services/wages'
 import {
   createReport, getFilterData, getReport, getSuggestions,
   reportKeys, updateReport, uploadReportPhoto,
@@ -29,19 +30,6 @@ type Eq = {
 type Mat = { kind: 'received' | 'used'; name: string; qty: string; unit: string }
 type Wk = { role: string; count: string; wage: string }
 type Photo = { file: File; caption: string }
-
-const workerCategories = [
-  { role: 'Helpers', daily_wage: 3000 },
-  { role: 'Aide topo', daily_wage: 3500 },
-  { role: 'Masons', daily_wage: 7000 },
-  { role: 'Joint Fillers', daily_wage: 4000 },
-  { role: 'Operateur sauteuse & P.compacteur', daily_wage: 5000 },
-  { role: 'Pointeur', daily_wage: 4000 },
-  { role: 'Capita', daily_wage: 7000 },
-  { role: 'Aide Labo', daily_wage: 8000 },
-  { role: 'Aide comptable', daily_wage: 5500 },
-  { role: 'Security', daily_wage: 250 },
-]
 
 const upd = <T,>(l: T[], set: (x: T[]) => void, i: number, p: Partial<T>) =>
   set(l.map((x, j) => j === i ? { ...x, ...p } : x))
@@ -253,19 +241,25 @@ function Form({
     queryFn: getSuggestions,
   })
 
+  const { data: wageCategories = [], isLoading: wagesLoading, error: wagesError } = useQuery({
+    queryKey: ['wage-categories'],
+    queryFn: getWageCategories,
+  })
+
   const sites = fd?.projects.find(p => p.id === v.project)?.sites ?? []
 
-  // Include standard categories and previously used custom categories.
+  // Active categories come from Admin Wages. Existing report roles are
+  // retained with their saved wage snapshot, even if now inactive.
   const workerOptions = [
-    ...workerCategories,
-    ...(sg?.roles ?? [])
-      .filter(r => !workerCategories.some(
-        c => c.role.toLowerCase() === r.role.toLowerCase()
+    ...wageCategories
+      .filter(c => c.is_active)
+      .map(c => ({ role: c.name, daily_wage: c.daily_wage })),
+    ...wk
+      .filter(w => w.role.trim())
+      .filter(w => !wageCategories.some(
+        c => c.name.toLowerCase() === w.role.toLowerCase()
       ))
-      .map(r => ({
-        role: r.role,
-        daily_wage: r.daily_wage,
-      })),
+      .map(w => ({ role: w.role, daily_wage: num(w.wage) })),
   ]
 
   const e: Record<string, string> = {}
@@ -839,8 +833,6 @@ function Form({
             onAdd={() => setWk([...wk, { role: '', count: '', wage: '' }])}
           >
             {wk.map((w, i) => {
-              const selectedRole = workerOptions.find(c => c.role === w.role)
-
               return (
                 <div key={i} className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4">
                   <div className="mb-2 flex items-center justify-between">
@@ -850,47 +842,30 @@ function Form({
                     <Remove onClick={() => drop(wk, setWk, i)} />
                   </div>
 
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     <Field label="Worker category">
                       <select
-                        value={selectedRole ? w.role : w.role ? '__custom__' : ''}
+                        value={w.role}
+                        disabled={wagesLoading}
                         onChange={ev => {
                           const selected = workerOptions.find(c => c.role === ev.target.value)
-
-                          if (selected) {
-                            upd(wk, setWk, i, {
-                              role: selected.role,
-                              wage: n(selected.daily_wage),
-                            })
-                          } else {
-                            upd(wk, setWk, i, {
-                              role: '',
-                              wage: '',
-                            })
-                          }
+                          upd(wk, setWk, i, {
+                            role: selected?.role ?? '',
+                            wage: selected ? n(selected.daily_wage) : '',
+                          })
                         }}
                         className={cls}
                       >
-                        <option value="">Select category...</option>
+                        <option value="">
+                          {wagesLoading ? 'Loading categories...' : 'Select category...'}
+                        </option>
                         {workerOptions.map(c => (
                           <option key={c.role} value={c.role}>
-                            {c.role} — {rwf(c.daily_wage)}
+                            {c.role}
                           </option>
                         ))}
-                        <option value="__custom__">Other / Add new category</option>
                       </select>
                     </Field>
-
-                    {!selectedRole && (
-                      <Field label="New category name">
-                        <input
-                          value={w.role}
-                          onChange={ev => upd(wk, setWk, i, { role: ev.target.value })}
-                          placeholder="Enter category"
-                          className={cls}
-                        />
-                      </Field>
-                    )}
 
                     <Field label="Number of people">
                       <input
@@ -903,17 +878,17 @@ function Form({
                       />
                     </Field>
 
-                    <Field label="Daily wage (RWF)">
-                      <input
-                        type="number"
-                        min="0"
-                        step="1"
-                        value={w.wage}
-                        onChange={ev => upd(wk, setWk, i, { wage: ev.target.value })}
-                        className={cls}
-                      />
+                    <Field label="Official daily wage (RWF)">
+                      <div className={`${cls} min-h-[42px] bg-slate-100 font-semibold text-slate-700`}>
+                        {w.wage ? rwf(num(w.wage)) : 'Select a category'}
+                      </div>
                     </Field>
                   </div>
+                  {wagesError && (
+                    <p className="mt-2 text-xs text-red-600">
+                      Could not load official wage categories. {errMsg(wagesError)}
+                    </p>
+                  )}
 
                   <p className="mt-2 text-right text-xs text-slate-500">
                     Line cost:{' '}
