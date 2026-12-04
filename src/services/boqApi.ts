@@ -125,8 +125,8 @@ export interface BoqInput {
   unit: string
   rate: number
   quantity: number | null
-  section_id: number | null
-  subsection_id: number | null
+  section_id?: number | null
+  subsection_id?: number | null
 }
 
 export const createBoqItem = async (code: string, data: BoqInput) =>

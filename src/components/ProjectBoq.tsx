@@ -1,22 +1,16 @@
-﻿
+
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, X, ShieldCheck, Trash2 } from 'lucide-react'
+import { Plus, X, ShieldCheck } from 'lucide-react'
 import { errMsg } from '../lib/api'
 import {
   boqKeys,
   createBoqItem,
-  createBoqSection,
-  createBoqSubsection,
   deleteBoqItem,
-  deleteBoqSection,
-  deleteBoqSubsection,
   listBoqItems,
-  listBoqSections,
   updateBoqItem,
   verifyBoqProgress,
   type BoqItem,
-  type BoqSection,
   type BoqInput,
 } from '../services/boqApi'
 
@@ -34,19 +28,6 @@ type ItemDialog =
   | { kind: 'verify'; item: BoqItem }
   | null
 
-type StructureDialog =
-  | { kind: 'section' }
-  | { kind: 'subsection'; section: BoqSection }
-  | null
-
-type StructureDeleteDialog =
-  | { kind: 'section'; section: BoqSection }
-  | {
-      kind: 'subsection'
-      section: BoqSection
-      subsection: BoqSection['subsections'][number]
-    }
-  | null
 
 function refreshBoq(qc: ReturnType<typeof useQueryClient>, id: string) {
   boqKeys.forEach(key => {
@@ -54,7 +35,6 @@ function refreshBoq(qc: ReturnType<typeof useQueryClient>, id: string) {
   })
 
   qc.invalidateQueries({ queryKey: ['boq-full', id] })
-  qc.invalidateQueries({ queryKey: ['boq-sections', id] })
   qc.invalidateQueries({ queryKey: ['progress', id] })
 }
 
@@ -63,12 +43,10 @@ function refreshBoq(qc: ReturnType<typeof useQueryClient>, id: string) {
 function BoqDialog({
   id,
   item,
-  sections,
   onClose,
 }: {
   id: string
   item?: BoqItem
-  sections: BoqSection[]
   onClose: () => void
 }) {
   const qc = useQueryClient()
@@ -79,8 +57,6 @@ function BoqDialog({
     unit: item?.unit ?? '',
     rate: item ? String(item.rate) : '',
     quantity: item?.quantity != null ? String(item.quantity) : '',
-    sectionId: item?.sectionId ? String(item.sectionId) : '',
-    subsectionId: item?.subsectionId ? String(item.subsectionId) : '',
   })
 
   const [touched, setTouched] = useState(false)
@@ -120,13 +96,6 @@ function BoqDialog({
       ? quantity * rate
       : null
 
-  const selectedSection = sections.find(
-    section => String(section.id) === v.sectionId,
-  )
-
-  const selectedSubsection = selectedSection?.subsections.find(
-    sub => String(sub.id) === v.subsectionId,
-  )
 
   const mutation = useMutation({
     mutationFn: () => {
@@ -136,8 +105,6 @@ function BoqDialog({
         unit: v.unit.trim(),
         rate,
         quantity,
-        section_id: selectedSection?.id ?? null,
-        subsection_id: selectedSubsection?.id ?? null,
       }
 
       return item
@@ -306,120 +273,6 @@ function BoqDialog({
               : item
                 ? 'Save changes'
                 : 'Add item'}
-          </button>
-        </div>
-      </form>
-    </div>
-  )
-}
-
-/* ------------------------- SECTION FORM ------------------------- */
-
-function StructureDialog({
-  id,
-  dialog,
-  onClose,
-}: {
-  id: string
-  dialog: Exclude<StructureDialog, null>
-  onClose: () => void
-}) {
-  const qc = useQueryClient()
-
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
-
-  const mutation = useMutation({
-    mutationFn: () => {
-      const data = {
-        name: name.trim(),
-        description: description.trim() || null,
-      }
-
-      return dialog.kind === 'section'
-        ? createBoqSection(id, data)
-        : createBoqSubsection(dialog.section.id, data)
-    },
-
-    onSuccess: () => {
-      refreshBoq(qc, id)
-      onClose()
-    },
-  })
-
-  const isSection = dialog.kind === 'section'
-
-  return (
-    <div
-      className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4"
-      role="dialog"
-      aria-modal="true"
-    >
-      <form
-        onSubmit={e => {
-          e.preventDefault()
-          if (name.trim().length >= 2) mutation.mutate()
-        }}
-        className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-xl"
-      >
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">
-            {isSection ? 'Add BOQ section' : 'Add subsection'}
-          </h2>
-
-          <button type="button" onClick={onClose} aria-label="Close">
-            <X size={18} />
-          </button>
-        </div>
-
-        {!isSection && (
-          <p className="text-sm text-slate-500">
-            Section: {dialog.section.name}
-          </p>
-        )}
-
-        <label className="block text-sm">
-          Name
-          <input
-            required
-            minLength={2}
-            value={name}
-            onChange={e => setName(e.target.value)}
-            placeholder={isSection ? 'e.g. Earthworks' : 'e.g. Excavation'}
-            className={cls}
-          />
-        </label>
-
-        <label className="block text-sm">
-          Description (optional)
-          <textarea
-            value={description}
-            onChange={e => setDescription(e.target.value)}
-            rows={2}
-            className={cls}
-          />
-        </label>
-
-        {mutation.error && (
-          <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">
-            {errMsg(mutation.error)}
-          </p>
-        )}
-
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border px-4 py-2 text-sm"
-          >
-            Cancel
-          </button>
-
-          <button
-            disabled={mutation.isPending || name.trim().length < 2}
-            className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
-          >
-            {mutation.isPending ? 'Saving...' : 'Save'}
           </button>
         </div>
       </form>
@@ -602,24 +455,14 @@ export default function ProjectBoq({ id }: { id: string }) {
 
   const [dlg, setDlg] = useState<ItemDialog>(null)
 
-  const [structureDlg, setStructureDlg] =
-    useState<StructureDialog>(null)
-
-  const [deleteStructureDlg, setDeleteStructureDlg] =
-    useState<StructureDeleteDialog>(null)
 
   const itemsQuery = useQuery({
     queryKey: ['boq-full', id],
     queryFn: () => listBoqItems(id),
   })
 
-  const sectionsQuery = useQuery({
-    queryKey: ['boq-sections', id],
-    queryFn: () => listBoqSections(id),
-  })
 
   const items = itemsQuery.data ?? []
-  const sections = sectionsQuery.data ?? []
 
   const deleteMutation = useMutation({
     mutationFn: (itemId: number) => deleteBoqItem(itemId),
@@ -630,20 +473,9 @@ export default function ProjectBoq({ id }: { id: string }) {
     },
   })
 
-  const deleteStructureMutation = useMutation({
-    mutationFn: (dialog: Exclude<StructureDeleteDialog, null>) =>
-      dialog.kind === 'section'
-        ? deleteBoqSection(dialog.section.id)
-        : deleteBoqSubsection(dialog.subsection.id),
 
-    onSuccess: () => {
-      refreshBoq(qc, id)
-      setDeleteStructureDlg(null)
-    },
-  })
-
-  const loading = itemsQuery.isLoading || sectionsQuery.isLoading
-  const error = itemsQuery.error || sectionsQuery.error
+  const loading = itemsQuery.isLoading
+  const error = itemsQuery.error
 
   const totalContract = items.reduce(
     (sum, item) =>
@@ -711,115 +543,6 @@ export default function ProjectBoq({ id }: { id: string }) {
         </div>
       </div>
 
-      {/* Sections */}
-
-      <section className="rounded-2xl border border-slate-200 bg-white p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="font-semibold">BOQ sections</h3>
-
-            <p className="mt-1 text-xs text-slate-500">
-              Group related work items into sections and subsections.
-            </p>
-          </div>
-
-          <button
-            onClick={() => setStructureDlg({ kind: 'section' })}
-            className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm hover:bg-slate-50"
-          >
-            <Plus size={15} />
-            Add section
-          </button>
-        </div>
-
-        {sections.length === 0 ? (
-          <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">
-            No sections created yet. You can still add BOQ items without
-            assigning a section.
-          </p>
-        ) : (
-          <div className="space-y-3">
-            {sections.map(section => (
-              <div
-                key={section.id}
-                className="rounded-xl border border-slate-200 p-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="font-medium">{section.name}</p>
-
-                    {section.description && (
-                      <p className="mt-1 text-xs text-slate-500">
-                        {section.description}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() =>
-                        setStructureDlg({
-                          kind: 'subsection',
-                          section,
-                        })
-                      }
-                      className="flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs hover:bg-slate-50"
-                    >
-                      <Plus size={13} />
-                      Add subsection
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        deleteStructureMutation.reset()
-                        setDeleteStructureDlg({
-                          kind: 'section',
-                          section,
-                        })
-                      }}
-                      className="flex items-center gap-1 rounded-lg border border-red-200 px-3 py-1.5 text-xs text-red-600 hover:bg-red-50"
-                    >
-                      <Trash2 size={13} />
-                      Delete
-                    </button>
-                  </div>
-                </div>
-
-                {section.subsections.length > 0 && (
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {section.subsections.map(sub => (
-                      <span
-                        key={sub.id}
-                        className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-600"
-                      >
-                        {sub.name}
-
-                        <button
-                          type="button"
-                          title={`Delete ${sub.name}`}
-                          aria-label={`Delete subsection ${sub.name}`}
-                          onClick={() => {
-                            deleteStructureMutation.reset()
-
-                            setDeleteStructureDlg({
-                              kind: 'subsection',
-                              section,
-                              subsection: sub,
-                            })
-                          }}
-                          className="text-red-600 hover:text-red-800"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
 
       {/* Items table */}
 
@@ -840,7 +563,6 @@ export default function ProjectBoq({ id }: { id: string }) {
             <button
               onClick={() => {
                 itemsQuery.refetch()
-                sectionsQuery.refetch()
               }}
               className="ml-2 underline"
             >
@@ -862,8 +584,6 @@ export default function ProjectBoq({ id }: { id: string }) {
                   {[
                     'Item No',
                     'Description',
-                    'Section',
-                    'Subsection',
                     'Unit',
                     'Contract qty',
                     'Rate (RWF)',
@@ -907,13 +627,6 @@ export default function ProjectBoq({ id }: { id: string }) {
                         {item.description}
                       </td>
 
-                      <td className="px-3 py-3 text-slate-600">
-                        {item.sectionName || 'â€”'}
-                      </td>
-
-                      <td className="px-3 py-3 text-slate-600">
-                        {item.subsectionName || 'â€”'}
-                      </td>
 
                       <td className="px-3 py-3">{item.unit}</td>
 
@@ -992,7 +705,6 @@ export default function ProjectBoq({ id }: { id: string }) {
         <BoqDialog
           id={id}
           item={dlg.kind === 'edit' ? dlg.item : undefined}
-          sections={sections}
           onClose={() => setDlg(null)}
         />
       )}
@@ -1052,84 +764,6 @@ export default function ProjectBoq({ id }: { id: string }) {
         </div>
       )}
 
-      {/* Add section or subsection dialog */}
-
-      {structureDlg && (
-        <StructureDialog
-          id={id}
-          dialog={structureDlg}
-          onClose={() => setStructureDlg(null)}
-        />
-      )}
-
-      {/* Delete section or subsection dialog */}
-
-      {deleteStructureDlg && (
-        <div
-          className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4"
-          role="alertdialog"
-          aria-modal="true"
-          aria-label="Delete BOQ structure"
-        >
-          <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-xl">
-            <div className="flex items-center gap-2 text-red-600">
-              <Trash2 size={20} />
-
-              <h2 className="text-lg font-semibold">
-                Delete {deleteStructureDlg.kind}?
-              </h2>
-            </div>
-
-            <p className="text-sm text-slate-600">
-              Are you sure you want to delete{' '}
-              <strong>
-                {deleteStructureDlg.kind === 'section'
-                  ? deleteStructureDlg.section.name
-                  : deleteStructureDlg.subsection.name}
-              </strong>
-              ?
-            </p>
-
-            <p className="text-xs text-amber-700">
-              The server may reject deletion if this structure still contains
-              BOQ items or related records. Existing BOQ records will not be
-              automatically deleted by this dialog.
-            </p>
-
-            {deleteStructureMutation.error && (
-              <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">
-                {errMsg(deleteStructureMutation.error)}
-              </p>
-            )}
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  deleteStructureMutation.reset()
-                  setDeleteStructureDlg(null)
-                }}
-                className="rounded-lg border px-4 py-2 text-sm"
-              >
-                Cancel
-              </button>
-
-              <button
-                type="button"
-                disabled={deleteStructureMutation.isPending}
-                onClick={() =>
-                  deleteStructureMutation.mutate(deleteStructureDlg)
-                }
-                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
-              >
-                {deleteStructureMutation.isPending
-                  ? 'Deleting...'
-                  : 'Confirm delete'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }
