@@ -1,16 +1,24 @@
 
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, X, ShieldCheck } from 'lucide-react'
+import { Plus, X, ShieldCheck, Trash2 } from 'lucide-react'
 import { errMsg } from '../lib/api'
 import {
   boqKeys,
   createBoqItem,
+  createBoqSection,
+  createBoqSubsection,
   deleteBoqItem,
+  deleteBoqSection,
+  deleteBoqSubsection,
   listBoqItems,
+  listBoqBills,
+  listBoqSections,
   updateBoqItem,
   verifyBoqProgress,
   type BoqItem,
+  type BoqBill,
+  type BoqSection,
   type BoqInput,
 } from '../services/boqApi'
 
@@ -21,6 +29,15 @@ const fmt = (n: number) =>
 const fmtMoney = (n: number) =>
   new Intl.NumberFormat('en-US', { maximumFractionDigits: 5 }).format(n)
 
+type StructureDialog =
+  | { kind: 'section' }
+  | { kind: 'subsection'; section: BoqSection }
+  | null
+
+type StructureDeleteDialog =
+  | { kind: 'section'; section: BoqSection }
+  | { kind: 'subsection'; section: BoqSection; subsection: BoqSection['subsections'][number] }
+  | null
 type ItemDialog =
   | { kind: 'add' }
   | { kind: 'edit'; item: BoqItem }
@@ -35,6 +52,7 @@ function refreshBoq(qc: ReturnType<typeof useQueryClient>, id: string) {
   })
 
   qc.invalidateQueries({ queryKey: ['boq-full', id] })
+  qc.invalidateQueries({ queryKey: ['boq-sections', id] })
   qc.invalidateQueries({ queryKey: ['progress', id] })
 }
 
@@ -53,6 +71,8 @@ function BoqDialog({
 
   const [v, setV] = useState({
     itemNo: item ? String(item.itemNo) : '',
+    billId: item?.billId ? String(item.billId) : '',
+    billOrder: item?.billOrder ? String(item.billOrder) : '',
     description: item?.description ?? '',
     unit: item?.unit ?? '',
     rate: item ? String(item.rate) : '',
@@ -61,6 +81,9 @@ function BoqDialog({
 
   const [touched, setTouched] = useState(false)
 
+  const billsQuery = useQuery({ queryKey: ['boq-bills', id], queryFn: () => listBoqBills(id) })
+  const bills = billsQuery.data ?? []
+
   const rate = Number(v.rate)
   const quantity = v.quantity.trim() === '' ? null : Number(v.quantity)
 
@@ -68,6 +91,13 @@ function BoqDialog({
 
   if (v.itemNo.trim() === '' || !Number.isInteger(Number(v.itemNo)) || Number(v.itemNo) <= 0) {
     err.itemNo = 'Enter a positive whole item number.'
+  }
+
+  if (!Number.isInteger(Number(v.billId)) || Number(v.billId) <= 0) {
+    err.billId = 'Select a bill.'
+  }
+  if (v.billOrder.trim() !== '' && (!Number.isInteger(Number(v.billOrder)) || Number(v.billOrder) < 1)) {
+    err.billOrder = 'Enter a positive whole position.'
   }
 
   if (v.description.trim().length < 2) {
@@ -101,6 +131,8 @@ function BoqDialog({
     mutationFn: () => {
       const data: BoqInput = {
         item_no: Number(v.itemNo),
+        bill_id: Number(v.billId),
+        bill_order: v.billOrder.trim() === '' ? null : Number(v.billOrder),
         description: v.description.trim(),
         unit: v.unit.trim(),
         rate,
@@ -159,10 +191,14 @@ function BoqDialog({
               min="1"
               step="1"
               value={v.itemNo}
+              disabled={!!item?.itemNoLocked}
               onChange={e => setV({ ...v, itemNo: e.target.value })}
               className={`${cls} ${border('itemNo')}`}
             />
             <ErrorText field="itemNo" />
+            {item?.itemNoLocked && (
+              <p className="mt-1 text-xs text-slate-500">Locked because this item is already used in a report or verification.</p>
+            )}
           </label>
 
           <label className="block text-sm">
@@ -178,6 +214,38 @@ function BoqDialog({
           </label>
         </div>
 
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="block text-sm">
+            Bill
+            <select
+              value={v.billId}
+              onChange={e => setV({ ...v, billId: e.target.value })}
+              className={`${cls} ${border('billId')}`}
+            >
+              <option value="">Select bill</option>
+              {bills.map(bill => (
+                <option key={bill.id} value={bill.id}>
+                  Bill {bill.bill_number}{bill.name ? ` - ${bill.name}` : ''}
+                </option>
+              ))}
+            </select>
+            <ErrorText field="billId" />
+          </label>
+
+          <label className="block text-sm">
+            Position within bill
+            <input
+              type="number"
+              min="1"
+              step="1"
+              value={v.billOrder}
+              onChange={e => setV({ ...v, billOrder: e.target.value })}
+              placeholder="Automatic if blank"
+              className={`${cls} ${border('billOrder')}`}
+            />
+            <ErrorText field="billOrder" />
+          </label>
+        </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="block text-sm">
             Unit
@@ -201,7 +269,7 @@ function BoqDialog({
           </label>
 
           <label className="block text-sm">
-            Qty
+            Contract Qty
             <input
               type="number"
               min="0"
@@ -280,6 +348,121 @@ function BoqDialog({
   )
 }
 
+/* ------------------------- SECTION FORM ------------------------- */
+
+function StructureDialog({
+  id,
+  dialog,
+  onClose,
+}: {
+  id: string
+  dialog: Exclude<StructureDialog, null>
+  onClose: () => void
+}) {
+  const qc = useQueryClient()
+
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+
+  const mutation = useMutation({
+    mutationFn: () => {
+      const data = {
+        name: name.trim(),
+        description: description.trim() || null,
+      }
+
+      return dialog.kind === 'section'
+        ? createBoqSection(id, data)
+        : createBoqSubsection(dialog.section.id, data)
+    },
+
+    onSuccess: () => {
+      refreshBoq(qc, id)
+      onClose()
+    },
+  })
+
+  const isSection = dialog.kind === 'section'
+
+  return (
+    <div
+      className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4"
+      role="dialog"
+      aria-modal="true"
+    >
+      <form
+        onSubmit={e => {
+          e.preventDefault()
+          if (name.trim().length >= 2) mutation.mutate()
+        }}
+        className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-xl"
+      >
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold">
+            {isSection ? 'Add BOQ section' : 'Add subsection'}
+          </h2>
+
+          <button type="button" onClick={onClose} aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+
+        {!isSection && (
+          <p className="text-sm text-slate-500">
+            Section: {dialog.section.name}
+          </p>
+        )}
+
+        <label className="block text-sm">
+          Name
+          <input
+            required
+            minLength={2}
+            value={name}
+            onChange={e => setName(e.target.value)}
+            placeholder={isSection ? 'e.g. Earthworks' : 'e.g. Excavation'}
+            className={cls}
+          />
+        </label>
+
+        <label className="block text-sm">
+          Description (optional)
+          <textarea
+            value={description}
+            onChange={e => setDescription(e.target.value)}
+            rows={2}
+            className={cls}
+          />
+        </label>
+
+        {mutation.error && (
+          <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">
+            {errMsg(mutation.error)}
+          </p>
+        )}
+
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border px-4 py-2 text-sm"
+          >
+            Cancel
+          </button>
+
+          <button
+            disabled={mutation.isPending || name.trim().length < 2}
+            className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
+          >
+            {mutation.isPending ? 'Saving...' : 'Save'}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+
 /* ------------------------- VERIFICATION FORM ------------------------- */
 
 function VerifyDialog({
@@ -350,7 +533,7 @@ function VerifyDialog({
           <p className="font-medium">{item.description}</p>
 
           <p className="mt-1 text-xs text-slate-500">
-            Item {item.itemNo} Â· {item.unit}
+            Item {item.itemNo} ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· {item.unit}
           </p>
 
           <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
@@ -456,13 +639,30 @@ export default function ProjectBoq({ id }: { id: string }) {
   const [dlg, setDlg] = useState<ItemDialog>(null)
 
 
-  const itemsQuery = useQuery({
+
+  const [structureDlg, setStructureDlg] = useState<StructureDialog>(null)
+  const [deleteStructureDlg, setDeleteStructureDlg] = useState<StructureDeleteDialog>(null)
+
+  const sectionsQuery = useQuery({
+    queryKey: ['boq-sections', id],
+    queryFn: () => listBoqSections(id),
+  })
+
+  const sections = sectionsQuery.data ?? []
+const itemsQuery = useQuery({
     queryKey: ['boq-full', id],
     queryFn: () => listBoqItems(id),
   })
 
 
   const items = itemsQuery.data ?? []
+
+
+  const billsQuery = useQuery({
+    queryKey: ['boq-bills', id],
+    queryFn: () => listBoqBills(id),
+  })
+  const bills = billsQuery.data ?? []
 
   const deleteMutation = useMutation({
     mutationFn: (itemId: number) => deleteBoqItem(itemId),
@@ -474,12 +674,23 @@ export default function ProjectBoq({ id }: { id: string }) {
   })
 
 
+  const deleteStructureMutation = useMutation({
+    mutationFn: (dialog: Exclude<StructureDeleteDialog, null>) =>
+      dialog.kind === 'section'
+        ? deleteBoqSection(dialog.section.id)
+        : deleteBoqSubsection(dialog.subsection.id),
+    onSuccess: () => {
+      refreshBoq(qc, id)
+      setDeleteStructureDlg(null)
+    },
+  })
+
   const loading = itemsQuery.isLoading
   const error = itemsQuery.error
 
   const totalContract = items.reduce(
     (sum, item) =>
-      sum + (item.quantity != null ? item.quantity * item.rate : 0),
+      sum + (item.quantity != null ? (item.quantity ?? 0) * item.rate : 0),
     0,
   )
 
@@ -544,6 +755,106 @@ export default function ProjectBoq({ id }: { id: string }) {
       </div>
 
 
+      {/* Sections */}
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-semibold">BOQ sections</h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Group related work items into sections and subsections.
+            </p>
+          </div>
+
+          <button
+            onClick={() => setStructureDlg({ kind: 'section' })}
+            className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm hover:bg-slate-50"
+          >
+            <Plus size={15} />
+            Add section
+          </button>
+        </div>
+
+        {sections.length === 0 ? (
+          <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">
+            No sections created yet. You can still add BOQ items without
+            assigning a section.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {sections.map(section => (
+              <div
+                key={section.id}
+                className="rounded-xl border border-slate-200 p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-medium">{section.name}</p>
+                    {section.description && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        {section.description}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() =>
+                        setStructureDlg({ kind: 'subsection', section })
+                      }
+                      className="flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs hover:bg-slate-50"
+                    >
+                      <Plus size={13} />
+                      Add subsection
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        deleteStructureMutation.reset()
+                        setDeleteStructureDlg({ kind: 'section', section })
+                      }}
+                      className="flex items-center gap-1 rounded-lg border border-red-200 px-3 py-1.5 text-xs text-red-600 hover:bg-red-50"
+                    >
+                      <Trash2 size={13} />
+                      Delete
+                    </button>
+                  </div>
+                </div>
+
+                {section.subsections.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {section.subsections.map(sub => (
+                      <span
+                        key={sub.id}
+                        className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-600"
+                      >
+                        {sub.name}
+                        <button
+                          type="button"
+                          title={`Delete ${sub.name}`}
+                          aria-label={`Delete subsection ${sub.name}`}
+                          onClick={() => {
+                            deleteStructureMutation.reset()
+                            setDeleteStructureDlg({
+                              kind: 'subsection',
+                              section,
+                              subsection: sub,
+                            })
+                          }}
+                          className="text-red-600 hover:text-red-800"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       {/* Items table */}
 
       <section className="space-y-3">
@@ -582,20 +893,19 @@ export default function ProjectBoq({ id }: { id: string }) {
               <thead className="bg-slate-50 text-slate-500">
                 <tr>
                   {[
-                    'Item No',
+                    'Outline No.',
+                    'Tender Code',
                     'Description',
                     'Unit',
-                    'Contract qty',
+                    'Contract Qty',
                     'Rate (RWF)',
-                    'Reported qty',
-                    'Verified qty',
-                    'Verified progress',
+                    'Amount (RWF)',
                     'Actions',
                   ].map((heading, index) => (
                     <th
                       key={heading}
                       className={`px-3 py-3 font-medium ${
-                        index >= 5 && index <= 8 ? 'text-right' : ''
+                        index >= 6 ? 'text-right' : ''
                       }`}
                     >
                       {heading}
@@ -605,94 +915,126 @@ export default function ProjectBoq({ id }: { id: string }) {
               </thead>
 
               <tbody>
-                {items.map(item => {
-                  const progress =
-                    item.quantity && item.quantity > 0
-                      ? Math.min(
-                          100,
-                          Math.round(
-                            (item.verifiedQuantity / item.quantity) * 100,
-                          ),
-                        )
-                      : null
+                {bills.flatMap(bill => {
+                  const billItems = items
+                    .filter(item => item.billId === bill.id)
+                    .sort((a, b) => (a.billOrder ?? 999999) - (b.billOrder ?? 999999))
 
-                  return (
-                    <tr
-                      key={item.id}
-                      className="border-t border-slate-100"
-                    >
-                      <td className="px-3 py-3">{item.itemNo}</td>
+                  const subtotal = billItems.reduce(
+                    (sum, item) => sum + (item.quantity ?? 0) * item.rate,
+                    0
+                  )
 
-                      <td className="px-3 py-3 font-medium">
-                        {item.description}
+                  return [
+                    <tr key={`bill-${bill.id}`} className="border-t border-slate-200 bg-slate-100">
+                      <td colSpan={8} className="px-3 py-3 font-semibold text-slate-800">
+                        Bill {bill.bill_number}{bill.name ? ` ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ${bill.name}` : ''}
                       </td>
+                    </tr>,
+                    ...billItems.map((item, index) => (
+                      <tr key={item.id} className="border-t border-slate-100">
+                        <td className="px-3 py-3 font-medium text-slate-700">
+                          {bill.bill_number}.{index + 1}
+                        </td>
 
+                        <td className="px-3 py-3 text-slate-500">
+                          {item.itemNo}
+                        </td>
 
-                      <td className="px-3 py-3">{item.unit}</td>
+                        <td className="px-3 py-3 font-medium">
+                          {item.description}
+                        </td>
 
-                      <td className="px-3 py-3 text-right">
-                        {item.quantity != null ? fmt(item.quantity) : 'â€”'}
+                        <td className="px-3 py-3">{item.unit}</td>
+
+                        <td className="px-3 py-3 text-right">
+                          {item.quantity != null ? fmt(item.quantity) : 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â'}
+                        </td>
+
+                        <td className="px-3 py-3 text-right">
+                          {fmtMoney(item.rate)}
+                        </td>
+
+                        <td className="px-3 py-3 text-right font-medium">
+                          {fmtMoney((item.quantity ?? 0) * item.rate)}
+                        </td>
+
+                        <td className="whitespace-nowrap px-3 py-3 text-right">
+                          <button
+                            onClick={() => setDlg({ kind: 'verify', item })}
+                            className="mr-3 text-xs font-medium text-emerald-700"
+                          >
+                            Verify
+                          </button>
+
+                          <button
+                            onClick={() => setDlg({ kind: 'edit', item })}
+                            className="mr-3 text-xs text-brand"
+                          >
+                            Edit
+                          </button>
+
+                          <button
+                            onClick={() => {
+                              deleteMutation.reset()
+                              setDlg({ kind: 'delete', item })
+                            }}
+                            className="text-xs text-red-700"
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    )),
+                    <tr key={`subtotal-${bill.id}`} className="border-t border-slate-200 bg-slate-50">
+                      <td colSpan={6} className="px-3 py-3 text-right font-semibold">
+                        Bill {bill.bill_number} subtotal
                       </td>
-
-                      <td className="px-3 py-3 text-right">
-                        {fmtMoney(item.rate)}
+                      <td className="px-3 py-3 text-right font-semibold">
+                        {fmtMoney(subtotal)} RWF
                       </td>
+                      <td />
+                    </tr>,
+                  ]
+                })}
 
-                      <td className="px-3 py-3 text-right">
-                        {fmt(item.quantityDone)}
-                      </td>
-
-                      <td className="px-3 py-3 text-right font-medium text-emerald-700">
-                        {fmt(item.verifiedQuantity)}
-                      </td>
-
-                      <td className="px-3 py-3">
-                        <div className="flex items-center gap-2">
-                          <div className="h-1.5 w-16 overflow-hidden rounded-full bg-slate-100">
-                            <div
-                              className="h-full rounded-full bg-emerald-600"
-                              style={{ width: `${progress ?? 0}%` }}
-                            />
-                          </div>
-
-                          <span className="text-xs text-slate-600">
-                            {progress != null ? `${progress}%` : 'â€”'}
-                          </span>
-                        </div>
-                      </td>
-
-                      <td className="whitespace-nowrap px-3 py-3 text-right">
-                        <button
-                          onClick={() =>
-                            setDlg({ kind: 'verify', item })
-                          }
-                          className="mr-3 text-xs font-medium text-emerald-700"
-                        >
-                          Verify
-                        </button>
-
-                        <button
-                          onClick={() =>
-                            setDlg({ kind: 'edit', item })
-                          }
-                          className="mr-3 text-xs text-brand"
-                        >
-                          Edit
-                        </button>
-
-                        <button
-                          onClick={() => {
-                            deleteMutation.reset()
-                            setDlg({ kind: 'delete', item })
-                          }}
-                          className="text-xs text-red-700"
-                        >
-                          Delete
-                        </button>
+                {items.some(item => !item.billId || !bills.some(bill => bill.id === item.billId)) && (
+                  <>
+                    <tr className="border-t border-slate-200 bg-slate-100">
+                      <td colSpan={8} className="px-3 py-3 font-semibold text-slate-700">
+                        Unassigned items
                       </td>
                     </tr>
-                  )
-                })}
+                    {items
+                      .filter(item => !item.billId || !bills.some(bill => bill.id === item.billId))
+                      .map(item => (
+                        <tr key={item.id} className="border-t border-slate-100">
+                          <td className="px-3 py-3">ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â</td>
+                          <td className="px-3 py-3 text-slate-500">{item.itemNo}</td>
+                          <td className="px-3 py-3 font-medium">{item.description}</td>
+                          <td className="px-3 py-3">{item.unit}</td>
+                          <td className="px-3 py-3 text-right">{item.quantity != null ? fmt(item.quantity) : 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â'}</td>
+                          <td className="px-3 py-3 text-right">{fmtMoney(item.rate)}</td>
+                          <td className="px-3 py-3 text-right font-medium">{fmtMoney((item.quantity ?? 0) * item.rate)}</td>
+                          <td className="whitespace-nowrap px-3 py-3 text-right">
+                            <button onClick={() => setDlg({ kind: 'verify', item })} className="mr-3 text-xs font-medium text-emerald-700">Verify</button>
+                            <button onClick={() => setDlg({ kind: 'edit', item })} className="mr-3 text-xs text-brand">Edit</button>
+                            <button onClick={() => { deleteMutation.reset(); setDlg({ kind: 'delete', item }) }} className="text-xs text-red-700">Delete</button>
+                          </td>
+                        </tr>
+                      ))}
+                  </>
+                )}
+
+                <tr className="border-t-2 border-slate-300 bg-slate-100">
+                  <td colSpan={6} className="px-3 py-4 text-right font-bold">
+                    Grand Total
+                  </td>
+                  <td className="px-3 py-4 text-right font-bold">
+                    {fmtMoney(totalContract)} RWF
+                  </td>
+                  <td />
+                </tr>
               </tbody>
             </table>
           </div>
@@ -767,10 +1109,3 @@ export default function ProjectBoq({ id }: { id: string }) {
     </div>
   )
 }
-
-
-
-
-
-
-

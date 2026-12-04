@@ -1,4 +1,4 @@
-﻿import os
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -65,6 +65,11 @@ NEW_COLUMNS = {
             "subsection_id",
             "INTEGER REFERENCES boq_subsections(id) ON DELETE SET NULL",
         ),
+        (
+            "bill_id",
+            "INTEGER REFERENCES boq_bills(id) ON DELETE SET NULL",
+        ),
+        ("bill_order", "INTEGER"),
     ],
     "projects": [
         ("project_type", "VARCHAR(80)"),
@@ -89,6 +94,9 @@ NEW_COLUMNS = {
       "report_materials": [
         ("rate_snapshot", "BIGINT"),
         ("rate_source", "VARCHAR(24)"),
+    ],
+    "boq_verified_progress": [
+        ("number", "INTEGER"),
     ],
     "subcontractors": [
         ("unit", "VARCHAR(20)"),
@@ -175,6 +183,169 @@ def ensure_columns():
             )
 
 
+
+def migrate_boq_bills():
+    """Assign existing BOQ items to bills without changing tender codes."""
+    with engine.begin() as connection:
+        items = connection.execute(
+            text("""
+                SELECT id, project_id, item_no
+                FROM boq_items
+                WHERE bill_id IS NULL
+                ORDER BY project_id, item_no, id
+            """)
+        ).mappings().all()
+
+        bill_ids = {}
+        next_orders = {}
+
+        for item in items:
+            project_id = item["project_id"]
+            item_no = int(item["item_no"])
+            bill_number = int(str(abs(item_no))[0])
+            key = (project_id, bill_number)
+
+            if key not in bill_ids:
+                bill_id = connection.execute(
+                    text("""
+                        SELECT id FROM boq_bills
+                        WHERE project_id = :project_id
+                          AND bill_number = :bill_number
+                    """),
+                    {
+                        "project_id": project_id,
+                        "bill_number": bill_number,
+                    },
+                ).scalar_one_or_none()
+
+                if bill_id is None:
+                    connection.execute(
+                        text("""
+                            INSERT INTO boq_bills
+                                (project_id, bill_number, sort_order)
+                            VALUES
+                                (:project_id, :bill_number, :sort_order)
+                        """),
+                        {
+                            "project_id": project_id,
+                            "bill_number": bill_number,
+                            "sort_order": bill_number,
+                        },
+                    )
+
+                    bill_id = connection.execute(
+                        text("""
+                            SELECT id FROM boq_bills
+                            WHERE project_id = :project_id
+                              AND bill_number = :bill_number
+                        """),
+                        {
+                            "project_id": project_id,
+                            "bill_number": bill_number,
+                        },
+                    ).scalar_one()
+
+                bill_ids[key] = bill_id
+
+                current_order = connection.execute(
+                    text("""
+                        SELECT COALESCE(MAX(bill_order), 0)
+                        FROM boq_items
+                        WHERE bill_id = :bill_id
+                    """),
+                    {"bill_id": bill_id},
+                ).scalar_one()
+
+                next_orders[key] = int(current_order) + 1
+
+            connection.execute(
+                text("""
+                    UPDATE boq_items
+                    SET bill_id = :bill_id,
+                        bill_order = :bill_order
+                    WHERE id = :item_id
+                """),
+                {
+                    "bill_id": bill_ids[key],
+                    "bill_order": next_orders[key],
+                    "item_id": item["id"],
+                },
+            )
+
+            next_orders[key] += 1
+
+        # Projects using short tender codes (1, 2, 3...) belong to Bill 1.
+        short_code_projects = connection.execute(
+            text("""
+                SELECT project_id
+                FROM boq_items
+                GROUP BY project_id
+                HAVING MAX(ABS(item_no)) < 100
+            """)
+        ).scalars().all()
+
+        for project_id in short_code_projects:
+            bill_id = connection.execute(
+                text("""
+                    SELECT id FROM boq_bills
+                    WHERE project_id = :project_id AND bill_number = 1
+                """),
+                {"project_id": project_id},
+            ).scalar_one_or_none()
+
+            if bill_id is None:
+                connection.execute(
+                    text("""
+                        INSERT INTO boq_bills (project_id, bill_number, sort_order)
+                        VALUES (:project_id, 1, 1)
+                    """),
+                    {"project_id": project_id},
+                )
+                bill_id = connection.execute(
+                    text("""
+                        SELECT id FROM boq_bills
+                        WHERE project_id = :project_id AND bill_number = 1
+                    """),
+                    {"project_id": project_id},
+                ).scalar_one()
+
+            short_items = connection.execute(
+                text("""
+                    SELECT id FROM boq_items
+                    WHERE project_id = :project_id
+                    ORDER BY item_no, id
+                """),
+                {"project_id": project_id},
+            ).scalars().all()
+
+            for position, item_id in enumerate(short_items, start=1):
+                connection.execute(
+                    text("""
+                        UPDATE boq_items
+                        SET bill_id = :bill_id, bill_order = :position
+                        WHERE id = :item_id
+                    """),
+                    {
+                        "bill_id": bill_id,
+                        "position": position,
+                        "item_id": item_id,
+                    },
+                )
+
+            connection.execute(
+                text("""
+                    DELETE FROM boq_bills
+                    WHERE project_id = :project_id
+                      AND bill_number <> 1
+                      AND NOT EXISTS (
+                          SELECT 1 FROM boq_items
+                          WHERE boq_items.bill_id = boq_bills.id
+                      )
+                """),
+                {"project_id": project_id},
+            )
+
+    print("BOQ bill migration completed.")
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     # Create any missing tables without deleting existing tables or records.
@@ -182,6 +353,7 @@ async def lifespan(_: FastAPI):
 
     # Add missing columns to existing tables.
     ensure_columns()
+    migrate_boq_bills()
 
     print("Database startup and migration checks completed.")
 

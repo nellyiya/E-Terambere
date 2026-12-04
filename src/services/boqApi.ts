@@ -6,6 +6,7 @@ export const boqKeys = [
   'boq',
   'boq-full',
   'boq-sections',
+  'boq-bills',
   'work-done',
   'finance',
   'finance-list',
@@ -34,6 +35,7 @@ export interface BoqSection {
 export interface BoqItem {
   id: number
   itemNo: number
+  itemNoLocked: boolean
   description: string
   unit: string
   rate: number
@@ -47,11 +49,16 @@ export interface BoqItem {
   verifiedQuantity: number
   verifiedAmount: number
   reports: number
+  billId: number | null
+  billNumber: number | null
+  billName: string | null
+  billOrder: number | null
 }
 
 interface RawBoqItem {
   id: number
   item_no: number
+  item_no_locked?: boolean
   description: string
   unit: string
   rate: number
@@ -65,6 +72,10 @@ interface RawBoqItem {
   verified_quantity: number
   verified_amount: number
   reports: number
+  bill_id: number | null
+  bill_number: number | null
+  bill_name: string | null
+  bill_order: number | null
 }
 
 interface RawSubsection {
@@ -85,6 +96,7 @@ interface RawSection {
 const mapBoqItem = (r: RawBoqItem): BoqItem => ({
   id: r.id,
   itemNo: r.item_no,
+  itemNoLocked: r.item_no_locked ?? false,
   description: r.description,
   unit: r.unit,
   rate: r.rate,
@@ -98,11 +110,26 @@ const mapBoqItem = (r: RawBoqItem): BoqItem => ({
   verifiedQuantity: r.verified_quantity ?? 0,
   verifiedAmount: r.verified_amount ?? 0,
   reports: r.reports ?? 0,
+  billId: r.bill_id ?? null,
+  billNumber: r.bill_number ?? null,
+  billName: r.bill_name ?? null,
+  billOrder: r.bill_order ?? null,
 })
 
 export const listBoqItems = async (code: string): Promise<BoqItem[]> =>
   ((await api.get(`/projects/${code}/boq-items`)).data as RawBoqItem[])
     .map(mapBoqItem)
+
+export interface BoqBill {
+  id: number
+  bill_number: number
+  name: string | null
+  sort_order: number
+  item_count: number
+}
+
+export const listBoqBills = async (code: string): Promise<BoqBill[]> =>
+  (await api.get(`/projects/${code}/boq-bills`)).data as BoqBill[]
 
 export const listBoqSections = async (code: string): Promise<BoqSection[]> =>
   ((await api.get(`/projects/${code}/boq-sections`)).data as RawSection[])
@@ -121,6 +148,9 @@ export const listBoqSections = async (code: string): Promise<BoqSection[]> =>
 
 export interface BoqInput {
   item_no: number
+  item_no_locked?: boolean
+  bill_id: number
+  bill_order?: number | null
   description: string
   unit: string
   rate: number
@@ -172,6 +202,7 @@ export interface WorkRow {
   projectId: string
   projectName: string
   itemNo: number
+  itemNoLocked: boolean
   description: string
   unit: string
   quantity: number
@@ -200,6 +231,7 @@ export const getWorkDone = async (
       project_id: string
       project_name: string
       item_no: number
+  item_no_locked?: boolean
       description: string
       unit: string
       quantity: number
@@ -210,6 +242,7 @@ export const getWorkDone = async (
     projectId: r.project_id,
     projectName: r.project_name,
     itemNo: r.item_no,
+  itemNoLocked: r.item_no_locked ?? false,
     description: r.description,
     unit: r.unit,
     quantity: r.quantity,
@@ -236,5 +269,3 @@ export const fetchAllWorkDone = async (f: Filters) => {
     }
   }
 }
-
-
