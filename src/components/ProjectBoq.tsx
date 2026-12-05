@@ -8,16 +8,16 @@ import {
   createBoqItem,
   createBoqSection,
   createBoqSubsection,
+  updateBoqSection,
+  updateBoqSubsection,
   deleteBoqItem,
   deleteBoqSection,
   deleteBoqSubsection,
   listBoqItems,
-  listBoqBills,
   listBoqSections,
   updateBoqItem,
   verifyBoqProgress,
   type BoqItem,
-  type BoqBill,
   type BoqSection,
   type BoqInput,
 } from '../services/boqApi'
@@ -29,9 +29,30 @@ const fmt = (n: number) =>
 const fmtMoney = (n: number) =>
   new Intl.NumberFormat('en-US', { maximumFractionDigits: 5 }).format(n)
 
+const romanNumeral = (value: number) => {
+  const entries: [number, string][] = [
+    [1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'],
+    [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'],
+    [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I'],
+  ]
+  let remaining = Math.max(1, Math.floor(value))
+  let result = ''
+  for (const [number, numeral] of entries) {
+    while (remaining >= number) {
+      result += numeral
+      remaining -= number
+    }
+  }
+  return result
+}
+
+const hasTenderPrefix = (value: string, pattern: RegExp) => pattern.test(value.trim())
+
 type StructureDialog =
   | { kind: 'section' }
   | { kind: 'subsection'; section: BoqSection }
+  | { kind: 'edit-section'; section: BoqSection }
+  | { kind: 'edit-subsection'; section: BoqSection; subsection: BoqSection['subsections'][number] }
   | null
 
 type StructureDeleteDialog =
@@ -71,8 +92,8 @@ function BoqDialog({
 
   const [v, setV] = useState({
     itemNo: item ? String(item.itemNo) : '',
-    billId: item?.billId ? String(item.billId) : '',
-    billOrder: item?.billOrder ? String(item.billOrder) : '',
+    sectionId: item?.sectionId != null ? String(item.sectionId) : '',
+    subsectionId: item?.subsectionId != null ? String(item.subsectionId) : '',
     description: item?.description ?? '',
     unit: item?.unit ?? '',
     rate: item ? String(item.rate) : '',
@@ -80,24 +101,24 @@ function BoqDialog({
   })
 
   const [touched, setTouched] = useState(false)
-
-  const billsQuery = useQuery({ queryKey: ['boq-bills', id], queryFn: () => listBoqBills(id) })
-  const bills = billsQuery.data ?? []
+  const sectionsQuery = useQuery({
+    queryKey: ['boq-sections', id],
+    queryFn: () => listBoqSections(id),
+  })
+  const sections = sectionsQuery.data ?? []
+  const selectedSection = sections.find(section => String(section.id) === v.sectionId)
+  const subsections = selectedSection?.subsections ?? []
 
   const rate = Number(v.rate)
   const quantity = v.quantity.trim() === '' ? null : Number(v.quantity)
 
   const err: Record<string, string> = {}
 
-  if (v.itemNo.trim() === '' || !Number.isInteger(Number(v.itemNo)) || Number(v.itemNo) <= 0) {
-    err.itemNo = 'Enter a positive whole item number.'
+  if (!/^\d+(?:\.\d+)?$/.test(v.itemNo.trim())) {
+    err.itemNo = 'Enter the existing tender item number, for example 301.'
   }
-
-  if (!Number.isInteger(Number(v.billId)) || Number(v.billId) <= 0) {
-    err.billId = 'Select a bill.'
-  }
-  if (v.billOrder.trim() !== '' && (!Number.isInteger(Number(v.billOrder)) || Number(v.billOrder) < 1)) {
-    err.billOrder = 'Enter a positive whole position.'
+  if (!v.sectionId || !sections.some(section => String(section.id) === v.sectionId)) {
+    err.sectionId = 'Select a section.'
   }
 
   if (v.description.trim().length < 2) {
@@ -130,9 +151,9 @@ function BoqDialog({
   const mutation = useMutation({
     mutationFn: () => {
       const data: BoqInput = {
-        item_no: Number(v.itemNo),
-        bill_id: Number(v.billId),
-        bill_order: v.billOrder.trim() === '' ? null : Number(v.billOrder),
+        item_no: v.itemNo.trim(),
+        section_id: Number(v.sectionId),
+        subsection_id: v.subsectionId ? Number(v.subsectionId) : null,
         description: v.description.trim(),
         unit: v.unit.trim(),
         rate,
@@ -187,9 +208,9 @@ function BoqDialog({
           <label className="block text-sm">
             Item No
             <input
-              type="number"
-              min="1"
-              step="1"
+              type="text"
+              inputMode="decimal"
+              placeholder="e.g. 1.0"
               value={v.itemNo}
               disabled={!!item?.itemNoLocked}
               onChange={e => setV({ ...v, itemNo: e.target.value })}
@@ -216,34 +237,36 @@ function BoqDialog({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="block text-sm">
-            Bill
+            Section
             <select
-              value={v.billId}
-              onChange={e => setV({ ...v, billId: e.target.value })}
-              className={`${cls} ${border('billId')}`}
+              value={v.sectionId}
+              onChange={e => setV({ ...v, sectionId: e.target.value, subsectionId: '' })}
+              className={`${cls} ${border('sectionId')}`}
             >
-              <option value="">Select bill</option>
-              {bills.map(bill => (
-                <option key={bill.id} value={bill.id}>
-                  Bill {bill.bill_number}{bill.name ? ` - ${bill.name}` : ''}
-                </option>
+              <option value="">Select section</option>
+              {sections.map(section => (
+                <option key={section.id} value={section.id}>{section.name}</option>
               ))}
             </select>
-            <ErrorText field="billId" />
+            <ErrorText field="sectionId" />
           </label>
 
           <label className="block text-sm">
-            Position within bill
-            <input
-              type="number"
-              min="1"
-              step="1"
-              value={v.billOrder}
-              onChange={e => setV({ ...v, billOrder: e.target.value })}
-              placeholder="Automatic if blank"
-              className={`${cls} ${border('billOrder')}`}
-            />
-            <ErrorText field="billOrder" />
+            Subsection
+            <select
+              value={v.subsectionId}
+              onChange={e => setV({ ...v, subsectionId: e.target.value })}
+              disabled={!v.sectionId}
+              className={`${cls} ${border('subsectionId')}`}
+            >
+              <option value="">No subsection (optional)</option>
+              {subsections.map(sub => (
+                <option key={sub.id} value={sub.id}>{sub.name}</option>
+              ))}
+            </select>
+            {!subsections.length && v.sectionId && (
+              <p className="mt-1 text-xs text-slate-500">You can add a subsection later. This field is optional.</p>
+            )}
           </label>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -361,8 +384,21 @@ function StructureDialog({
 }) {
   const qc = useQueryClient()
 
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
+  const [name, setName] = useState(
+    dialog.kind === 'edit-section'
+      ? dialog.section.name
+      : dialog.kind === 'edit-subsection'
+        ? dialog.subsection.name
+        : '',
+  )
+
+  const [description, setDescription] = useState(
+    dialog.kind === 'edit-section'
+      ? dialog.section.description ?? ''
+      : dialog.kind === 'edit-subsection'
+        ? dialog.subsection.description ?? ''
+        : '',
+  )
 
   const mutation = useMutation({
     mutationFn: () => {
@@ -371,9 +407,16 @@ function StructureDialog({
         description: description.trim() || null,
       }
 
-      return dialog.kind === 'section'
-        ? createBoqSection(id, data)
-        : createBoqSubsection(dialog.section.id, data)
+      if (dialog.kind === 'section') {
+        return createBoqSection(id, data)
+      }
+      if (dialog.kind === 'subsection') {
+        return createBoqSubsection(dialog.section.id, data)
+      }
+      if (dialog.kind === 'edit-section') {
+        return updateBoqSection(dialog.section.id, data)
+      }
+      return updateBoqSubsection(dialog.subsection.id, data)
     },
 
     onSuccess: () => {
@@ -382,7 +425,11 @@ function StructureDialog({
     },
   })
 
-  const isSection = dialog.kind === 'section'
+  const isSection =
+    dialog.kind === 'section' || dialog.kind === 'edit-section'
+
+  const isEditing =
+    dialog.kind === 'edit-section' || dialog.kind === 'edit-subsection'
 
   return (
     <div
@@ -399,7 +446,9 @@ function StructureDialog({
       >
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">
-            {isSection ? 'Add BOQ section' : 'Add subsection'}
+            {isEditing
+              ? (isSection ? 'Edit BOQ section' : 'Edit subsection')
+              : (isSection ? 'Add BOQ section' : 'Add subsection')}
           </h2>
 
           <button type="button" onClick={onClose} aria-label="Close">
@@ -454,7 +503,11 @@ function StructureDialog({
             disabled={mutation.isPending || name.trim().length < 2}
             className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
           >
-            {mutation.isPending ? 'Saving...' : 'Save'}
+            {mutation.isPending
+              ? 'Saving...'
+              : isEditing
+                ? 'Save changes'
+                : 'Save'}
           </button>
         </div>
       </form>
@@ -533,7 +586,7 @@ function VerifyDialog({
           <p className="font-medium">{item.description}</p>
 
           <p className="mt-1 text-xs text-slate-500">
-            Item {item.itemNo} ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· {item.unit}
+            Item {item.itemNo} Â· {item.unit}
           </p>
 
           <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
@@ -631,15 +684,15 @@ function VerifyDialog({
   )
 }
 
+
+// ------------------------- COMPLETE BOQ CREATION -------------------------
+
 /* ------------------------- MAIN BOQ SCREEN ------------------------- */
 
 export default function ProjectBoq({ id }: { id: string }) {
   const qc = useQueryClient()
 
   const [dlg, setDlg] = useState<ItemDialog>(null)
-
-
-
   const [structureDlg, setStructureDlg] = useState<StructureDialog>(null)
   const [deleteStructureDlg, setDeleteStructureDlg] = useState<StructureDeleteDialog>(null)
 
@@ -657,12 +710,6 @@ const itemsQuery = useQuery({
 
   const items = itemsQuery.data ?? []
 
-
-  const billsQuery = useQuery({
-    queryKey: ['boq-bills', id],
-    queryFn: () => listBoqBills(id),
-  })
-  const bills = billsQuery.data ?? []
 
   const deleteMutation = useMutation({
     mutationFn: (itemId: number) => deleteBoqItem(itemId),
@@ -704,6 +751,22 @@ const itemsQuery = useQuery({
     0,
   )
 
+  const renderBoqItemRow = (item: BoqItem) => (
+    <tr key={item.id} className="border-t border-slate-100">
+      <td className="px-3 py-3 font-medium text-slate-700">{item.itemNo}</td>
+      <td className="px-3 py-3 font-medium">{item.description}</td>
+      <td className="px-3 py-3">{item.unit}</td>
+      <td className="px-3 py-3 text-right">{item.quantity != null ? fmt(item.quantity) : 'â€”'}</td>
+      <td className="px-3 py-3 text-right">{fmtMoney(item.rate)}</td>
+      <td className="px-3 py-3 text-right font-medium">{fmtMoney((item.quantity ?? 0) * item.rate)}</td>
+      <td className="whitespace-nowrap px-3 py-3 text-right">
+        <button onClick={() => setDlg({ kind: 'verify', item })} className="mr-3 text-xs font-medium text-emerald-700">Verify</button>
+        <button onClick={() => setDlg({ kind: 'edit', item })} className="mr-3 text-xs text-brand">Edit</button>
+        <button onClick={() => { deleteMutation.reset(); setDlg({ kind: 'delete', item }) }} className="text-xs text-red-700">Delete</button>
+      </td>
+    </tr>
+  )
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -720,13 +783,16 @@ const itemsQuery = useQuery({
           </p>
         </div>
 
-        <button
-          onClick={() => setDlg({ kind: 'add' })}
-          className="flex shrink-0 items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white"
-        >
-          <Plus size={16} />
-          Add Item
-        </button>
+        <div className="flex flex-wrap gap-2">
+
+          <button
+            onClick={() => setDlg({ kind: 'add' })}
+            className="flex shrink-0 items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white"
+          >
+            <Plus size={16} />
+            Add Item
+          </button>
+        </div>
       </div>
 
       {/* Summary */}
@@ -777,8 +843,7 @@ const itemsQuery = useQuery({
 
         {sections.length === 0 ? (
           <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">
-            No sections created yet. You can still add BOQ items without
-            assigning a section.
+            No sections created yet. Create a section and subsection before adding a tender BOQ item.
           </p>
         ) : (
           <div className="space-y-3">
@@ -798,6 +863,16 @@ const itemsQuery = useQuery({
                   </div>
 
                   <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setStructureDlg({ kind: 'edit-section', section })
+                      }
+                      className="rounded-lg border px-3 py-1.5 text-xs hover:bg-slate-50"
+                    >
+                      Edit
+                    </button>
+
                     <button
                       onClick={() =>
                         setStructureDlg({ kind: 'subsection', section })
@@ -821,14 +896,29 @@ const itemsQuery = useQuery({
                   </div>
                 </div>
 
-                {section.subsections.length > 0 && (
+                {section.subsections.length > 0 ? (
                   <div className="mt-3 flex flex-wrap gap-2">
                     {section.subsections.map(sub => (
                       <span
                         key={sub.id}
                         className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-600"
                       >
-                        {sub.name}
+                        {sub.sortOrder} — {sub.name}
+                        <button
+                          type="button"
+                          title={`Edit ${sub.name}`}
+                          aria-label={`Edit subsection ${sub.name}`}
+                          onClick={() =>
+                            setStructureDlg({
+                              kind: 'edit-subsection',
+                              section,
+                              subsection: sub,
+                            })
+                          }
+                          className="text-brand hover:text-brand-dark"
+                        >
+                          Edit
+                        </button>
                         <button
                           type="button"
                           title={`Delete ${sub.name}`}
@@ -848,6 +938,10 @@ const itemsQuery = useQuery({
                       </span>
                     ))}
                   </div>
+                ) : (
+                  <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                    No subsections added yet. You can add them later.
+                  </p>
                 )}
               </div>
             ))}
@@ -884,17 +978,15 @@ const itemsQuery = useQuery({
           <p className="text-sm text-slate-500">Loading BOQ...</p>
         ) : !items.length ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-slate-500">
-            No items yet. Click Add Item to enter the first line of this
-            project's bill of quantities.
+            No items yet. Create a section and subsection, then add the first tender BOQ item.
           </div>
         ) : (
           <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
-            <table className="w-full min-w-[1100px] text-left text-sm">
+            <table className="w-full min-w-[900px] text-left text-sm">
               <thead className="bg-slate-50 text-slate-500">
                 <tr>
                   {[
-                    'Outline No.',
-                    'Tender Code',
+                    'Item No.',
                     'Description',
                     'Unit',
                     'Contract Qty',
@@ -904,9 +996,7 @@ const itemsQuery = useQuery({
                   ].map((heading, index) => (
                     <th
                       key={heading}
-                      className={`px-3 py-3 font-medium ${
-                        index >= 6 ? 'text-right' : ''
-                      }`}
+                      className={`px-3 py-3 font-medium ${index >= 3 ? 'text-right' : ''}`}
                     >
                       {heading}
                     </th>
@@ -915,124 +1005,72 @@ const itemsQuery = useQuery({
               </thead>
 
               <tbody>
-                {bills.flatMap(bill => {
-                  const billItems = items
-                    .filter(item => item.billId === bill.id)
-                    .sort((a, b) => (a.billOrder ?? 999999) - (b.billOrder ?? 999999))
-
-                  const subtotal = billItems.reduce(
-                    (sum, item) => sum + (item.quantity ?? 0) * item.rate,
-                    0
-                  )
-
-                  return [
-                    <tr key={`bill-${bill.id}`} className="border-t border-slate-200 bg-slate-100">
-                      <td colSpan={8} className="px-3 py-3 font-semibold text-slate-800">
-                        Bill {bill.bill_number}{bill.name ? ` ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ${bill.name}` : ''}
-                      </td>
-                    </tr>,
-                    ...billItems.map((item, index) => (
-                      <tr key={item.id} className="border-t border-slate-100">
-                        <td className="px-3 py-3 font-medium text-slate-700">
-                          {bill.bill_number}.{index + 1}
-                        </td>
-
-                        <td className="px-3 py-3 text-slate-500">
-                          {item.itemNo}
-                        </td>
-
-                        <td className="px-3 py-3 font-medium">
-                          {item.description}
-                        </td>
-
-                        <td className="px-3 py-3">{item.unit}</td>
-
-                        <td className="px-3 py-3 text-right">
-                          {item.quantity != null ? fmt(item.quantity) : 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â'}
-                        </td>
-
-                        <td className="px-3 py-3 text-right">
-                          {fmtMoney(item.rate)}
-                        </td>
-
-                        <td className="px-3 py-3 text-right font-medium">
-                          {fmtMoney((item.quantity ?? 0) * item.rate)}
-                        </td>
-
-                        <td className="whitespace-nowrap px-3 py-3 text-right">
-                          <button
-                            onClick={() => setDlg({ kind: 'verify', item })}
-                            className="mr-3 text-xs font-medium text-emerald-700"
-                          >
-                            Verify
-                          </button>
-
-                          <button
-                            onClick={() => setDlg({ kind: 'edit', item })}
-                            className="mr-3 text-xs text-brand"
-                          >
-                            Edit
-                          </button>
-
-                          <button
-                            onClick={() => {
-                              deleteMutation.reset()
-                              setDlg({ kind: 'delete', item })
-                            }}
-                            className="text-xs text-red-700"
-                          >
-                            Delete
-                          </button>
-                        </td>
-                      </tr>
-                    )),
-                    <tr key={`subtotal-${bill.id}`} className="border-t border-slate-200 bg-slate-50">
-                      <td colSpan={6} className="px-3 py-3 text-right font-semibold">
-                        Bill {bill.bill_number} subtotal
-                      </td>
-                      <td className="px-3 py-3 text-right font-semibold">
-                        {fmtMoney(subtotal)} RWF
-                      </td>
-                      <td />
+                {sections.flatMap(section => {
+                  const sectionItems = items.filter(item => item.sectionId === section.id)
+                  const rows = [
+                    <tr key={`section-${section.id}`} className="border-t border-slate-200 bg-slate-200">
+                      <td colSpan={7} className="px-3 py-3 font-bold text-slate-800">
+  {section.description?.trim()
+    ? `${section.name} — ${section.description}`
+    : /^[IVXLCDM]+$/i.test(section.name.trim())
+      ? section.name
+      : `${romanNumeral(section.sortOrder)} — ${section.name}`}
+</td>
                     </tr>,
                   ]
+
+                  for (const subsection of section.subsections) {
+                    const subsectionItems = sectionItems
+                      .filter(item => item.subsectionId === subsection.id)
+                      .sort((a, b) => a.itemNo.localeCompare(b.itemNo, undefined, { numeric: true }))
+                    rows.push(
+                      <tr key={`subsection-${subsection.id}`} className="border-t border-slate-200 bg-slate-100">
+                        <td colSpan={7} className="px-3 py-2.5 font-semibold text-slate-700">
+  {/^\d+(?:\.\d+)?(?:\s*[-–—.:]\s*|\s+)/.test(subsection.name.trim())
+    ? subsection.name
+    : `${subsection.sortOrder}. ${subsection.name}`}
+</td>
+                      </tr>,
+                    )
+                    rows.push(...subsectionItems.map(item => renderBoqItemRow(item)))
+                  }
+
+                  const knownSubsectionIds = new Set(section.subsections.map(sub => sub.id))
+                  const withoutSubsection = sectionItems
+                    .filter(item => item.subsectionId == null || !knownSubsectionIds.has(item.subsectionId))
+                    .sort((a, b) => a.itemNo.localeCompare(b.itemNo, undefined, { numeric: true }))
+                  rows.push(...withoutSubsection.map(item => renderBoqItemRow(item)))
+                  return rows
                 })}
 
-                {items.some(item => !item.billId || !bills.some(bill => bill.id === item.billId)) && (
-                  <>
-                    <tr className="border-t border-slate-200 bg-slate-100">
-                      <td colSpan={8} className="px-3 py-3 font-semibold text-slate-700">
-                        Unassigned items
-                      </td>
-                    </tr>
-                    {items
-                      .filter(item => !item.billId || !bills.some(bill => bill.id === item.billId))
-                      .map(item => (
-                        <tr key={item.id} className="border-t border-slate-100">
-                          <td className="px-3 py-3">ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â</td>
-                          <td className="px-3 py-3 text-slate-500">{item.itemNo}</td>
-                          <td className="px-3 py-3 font-medium">{item.description}</td>
-                          <td className="px-3 py-3">{item.unit}</td>
-                          <td className="px-3 py-3 text-right">{item.quantity != null ? fmt(item.quantity) : 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â'}</td>
-                          <td className="px-3 py-3 text-right">{fmtMoney(item.rate)}</td>
-                          <td className="px-3 py-3 text-right font-medium">{fmtMoney((item.quantity ?? 0) * item.rate)}</td>
-                          <td className="whitespace-nowrap px-3 py-3 text-right">
-                            <button onClick={() => setDlg({ kind: 'verify', item })} className="mr-3 text-xs font-medium text-emerald-700">Verify</button>
-                            <button onClick={() => setDlg({ kind: 'edit', item })} className="mr-3 text-xs text-brand">Edit</button>
-                            <button onClick={() => { deleteMutation.reset(); setDlg({ kind: 'delete', item }) }} className="text-xs text-red-700">Delete</button>
-                          </td>
-                        </tr>
-                      ))}
-                  </>
-                )}
+                {(() => {
+                  const unassignedItems = items
+                    .filter(item => item.sectionId == null || !sections.some(section => section.id === item.sectionId))
+                    .sort((a, b) => a.itemNo.localeCompare(b.itemNo, undefined, { numeric: true }))
+
+                  const prefixes = Array.from(
+                    new Set(unassignedItems.map(item => item.itemNo.trim().match(/^\d/)?.[0] ?? 'Other'))
+                  ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+
+                  return prefixes.flatMap(prefix => {
+                    const groupItems = unassignedItems.filter(
+                      item => (item.itemNo.trim().match(/^\d/)?.[0] ?? 'Other') === prefix
+                    )
+
+                    return [
+                      <tr key={`tender-section-${prefix}`} className="border-t border-slate-200 bg-slate-200">
+                        <td colSpan={7} className="px-3 py-3 font-bold text-slate-800">
+                          {prefix === 'Other' ? 'Other items' : romanNumeral(Number(prefix))}
+                        </td>
+                      </tr>,
+                      ...groupItems.map(item => renderBoqItemRow(item)),
+                    ]
+                  })
+                })()}
 
                 <tr className="border-t-2 border-slate-300 bg-slate-100">
-                  <td colSpan={6} className="px-3 py-4 text-right font-bold">
-                    Grand Total
-                  </td>
-                  <td className="px-3 py-4 text-right font-bold">
-                    {fmtMoney(totalContract)} RWF
-                  </td>
+                  <td colSpan={5} className="px-3 py-4 text-right font-bold">Grand Total</td>
+                  <td className="px-3 py-4 text-right font-bold">{fmtMoney(totalContract)} RWF</td>
                   <td />
                 </tr>
               </tbody>
@@ -1040,7 +1078,6 @@ const itemsQuery = useQuery({
           </div>
         )}
       </section>
-
       {/* Add and edit item dialogs */}
 
       {(dlg?.kind === 'add' || dlg?.kind === 'edit') && (
@@ -1106,6 +1143,81 @@ const itemsQuery = useQuery({
         </div>
       )}
 
+      {/* Add and edit section/subsection dialog */}
+      {structureDlg && (
+        <StructureDialog
+          key={
+            structureDlg.kind === 'section'
+              ? 'new-section'
+              : structureDlg.kind === 'subsection'
+                ? `new-subsection-${structureDlg.section.id}`
+                : structureDlg.kind === 'edit-section'
+                  ? `edit-section-${structureDlg.section.id}`
+                  : `edit-subsection-${structureDlg.subsection.id}`
+          }
+          id={id}
+          dialog={structureDlg}
+          onClose={() => setStructureDlg(null)}
+        />
+      )}
+
+      {/* Delete section/subsection confirmation */}
+      {deleteStructureDlg && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4"
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Delete BOQ structure"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-xl">
+            <h2 className="text-lg font-semibold">
+              Delete {deleteStructureDlg.kind}?
+            </h2>
+
+            <p className="text-sm text-slate-600">
+              You are about to delete{' '}
+              <strong>
+                {deleteStructureDlg.kind === 'section'
+                  ? deleteStructureDlg.section.name
+                  : deleteStructureDlg.subsection.name}
+              </strong>.
+              This action cannot be undone.
+            </p>
+
+            {deleteStructureMutation.error && (
+              <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">
+                {errMsg(deleteStructureMutation.error)}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteStructureDlg(null)}
+                className="rounded-lg border px-4 py-2 text-sm"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="button"
+                disabled={deleteStructureMutation.isPending}
+                onClick={() => deleteStructureMutation.mutate(deleteStructureDlg)}
+                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
+              >
+                {deleteStructureMutation.isPending ? 'Deleting...' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   )
 }
+
+
+
+
+
+

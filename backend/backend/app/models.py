@@ -113,7 +113,7 @@ class BoqItem(Base):
     )
 
     # Original tender item code. This must never be automatically renumbered.
-    item_no: Mapped[int]
+    item_no: Mapped[str] = mapped_column(String(50))
 
     # New bill grouping and position.
     bill_id: Mapped[int | None] = mapped_column(

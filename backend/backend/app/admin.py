@@ -1,4 +1,4 @@
-import re
+﻿import re
 import uuid
 from collections import defaultdict
 from datetime import date, timedelta
@@ -53,10 +53,8 @@ class ProjectIn(BaseModel):
         return self
 
 class BoqIn(BaseModel):
-    # Original tender code: accepted on create, never changed by update.
-    item_no: int = Field(gt=0)
-    bill_id: int = Field(gt=0)
-    bill_order: int | None = Field(default=None, ge=1)
+    # Tender item codes are text so values such as 1.0 and 1.1 stay exact.
+    item_no: str = Field(min_length=1, max_length=50, pattern=r"^\d+(?:\.\d+)?$")
     description: str = Field(min_length=2)
     unit: str = Field(min_length=1, max_length=20)
     rate: Decimal = Field(gt=0, le=10**10)
@@ -73,6 +71,28 @@ class BoqSectionIn(BaseModel):
 class BoqSubsectionIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     description: str | None = Field(default=None, max_length=500)
+class CombinedBoqItemIn(BaseModel):
+    item_no: str = Field(min_length=1, max_length=50, pattern=r"^\d+(?:\.\d+)?$")
+    description: str = Field(min_length=2)
+    unit: str = Field(min_length=1, max_length=20)
+    quantity: float = Field(ge=0, le=10**9)
+    rate: Decimal = Field(gt=0, le=10**10)
+
+
+class CombinedBoqSubsectionIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+    items: list[CombinedBoqItemIn] = Field(min_length=1)
+
+
+class CombinedBoqSectionIn(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    description: str | None = Field(default=None, max_length=500)
+    subsections: list[CombinedBoqSubsectionIn] = Field(min_length=1)
+
+
+class CombinedBoqIn(BaseModel):
+    sections: list[CombinedBoqSectionIn] = Field(min_length=1)
 
 
 class BoqVerifyIn(BaseModel):
@@ -284,52 +304,6 @@ def validate_boq_assignment(
             raise HTTPException(422, "The selected subsection does not belong to this section.")
 
 
-def validate_boq_bill(db: Session, project_id: int, bill_id: int):
-    bill = db.get(BoqBill, bill_id)
-    if not bill or bill.project_id != project_id:
-        raise HTTPException(422, "The selected bill does not belong to this project.")
-    return bill
-
-
-def position_boq_item(
-    db: Session,
-    item: BoqItem,
-    bill_id: int,
-    requested_order: int | None,
-):
-    old_bill_id = item.bill_id
-
-    if old_bill_id is not None and old_bill_id != bill_id:
-        old_items = db.scalars(
-            select(BoqItem)
-            .where(BoqItem.project_id == item.project_id,
-                   BoqItem.bill_id == old_bill_id,
-                   BoqItem.id != item.id)
-            .order_by(BoqItem.bill_order, BoqItem.id)
-        ).all()
-        for index, sibling in enumerate(old_items, start=1):
-            sibling.bill_order = index
-
-    siblings = db.scalars(
-        select(BoqItem)
-        .where(BoqItem.project_id == item.project_id,
-               BoqItem.bill_id == bill_id,
-               BoqItem.id != item.id)
-        .order_by(BoqItem.bill_order, BoqItem.id)
-    ).all()
-
-    if old_bill_id == bill_id and item.bill_order is not None and requested_order is None:
-        requested_order = item.bill_order
-
-    position = requested_order if requested_order is not None else len(siblings) + 1
-    position = max(1, min(position, len(siblings) + 1))
-    siblings.insert(position - 1, item)
-
-    item.bill_id = bill_id
-    for index, row in enumerate(siblings, start=1):
-        row.bill_order = index
-
-
 def boq_item_no_locked(db: Session, bid: int) -> bool:
     has_report = db.scalar(
         select(ReportWork.id).where(ReportWork.boq_item_id == bid).limit(1)
@@ -349,16 +323,10 @@ def boq_out(
 ) -> dict:
     section = db.get(BoqSection, item.section_id) if item.section_id else None
     subsection = db.get(BoqSubsection, item.subsection_id) if item.subsection_id else None
-    bill = db.get(BoqBill, item.bill_id) if item.bill_id else None
-
     return dict(
         id=item.id,
         item_no_locked=boq_item_no_locked(db, item.id),
-        item_no=item.item_no,
-        bill_id=item.bill_id,
-        bill_number=bill.bill_number if bill else None,
-        bill_name=bill.name if bill else None,
-        bill_order=item.bill_order,
+        item_no=str(item.item_no),
         description=item.description,
         unit=item.unit,
         rate=item.rate,
@@ -568,7 +536,7 @@ def list_boq(code: str, db: Session = Depends(get_db)):
     items = db.scalars(
         select(BoqItem)
         .where(BoqItem.project_id == project.id)
-        .order_by(BoqItem.bill_id, BoqItem.bill_order, BoqItem.item_no)
+        .order_by(BoqItem.section_id, BoqItem.subsection_id, BoqItem.item_no, BoqItem.id)
     ).all()
 
     result = []
@@ -583,7 +551,6 @@ def list_boq(code: str, db: Session = Depends(get_db)):
 @router.post("/projects/{code}/boq-items", status_code=201)
 def add_boq(code: str, body: BoqIn, db: Session = Depends(get_db)):
     project = find_project(db, code)
-    validate_boq_bill(db, project.id, body.bill_id)
     validate_boq_assignment(db, project.id, body.section_id, body.subsection_id)
 
     duplicate = db.scalar(
@@ -597,7 +564,7 @@ def add_boq(code: str, body: BoqIn, db: Session = Depends(get_db)):
 
     item = BoqItem(
         project_id=project.id,
-        item_no=body.item_no,
+        item_no=body.item_no.strip(),
         description=body.description.strip(),
         unit=body.unit.strip(),
         rate=body.rate,
@@ -606,18 +573,134 @@ def add_boq(code: str, body: BoqIn, db: Session = Depends(get_db)):
         subsection_id=body.subsection_id,
     )
     db.add(item)
-    db.flush()
-    position_boq_item(db, item, body.bill_id, body.bill_order)
-
     db.commit()
     db.refresh(item)
     return boq_out(db, item)
 
 
+@router.post("/projects/{code}/boq/complete", status_code=201)
+def create_complete_boq(
+    code: str,
+    body: CombinedBoqIn,
+    db: Session = Depends(get_db),
+):
+    project = find_project(db, code)
+
+    submitted_numbers = []
+    for section in body.sections:
+        for subsection in section.subsections:
+            for item in subsection.items:
+                submitted_numbers.append(item.item_no.strip())
+
+    if len(submitted_numbers) != len(set(submitted_numbers)):
+        raise HTTPException(409, "Duplicate item numbers exist in this submission.")
+
+    existing_numbers = set(
+        db.scalars(
+            select(BoqItem.item_no).where(
+                BoqItem.project_id == project.id,
+                BoqItem.item_no.in_(submitted_numbers),
+            )
+        ).all()
+    )
+
+    duplicates = existing_numbers.intersection(submitted_numbers)
+    if duplicates:
+        raise HTTPException(
+            409,
+            f"These tender item numbers already exist: {', '.join(sorted(duplicates))}",
+        )
+
+    next_section_order = (
+        db.scalar(
+            select(func.max(BoqSection.sort_order)).where(
+                BoqSection.project_id == project.id
+            )
+        ) or 0
+    ) + 1
+
+    created_sections = []
+
+    try:
+        for section_data in body.sections:
+            section = BoqSection(
+                project_id=project.id,
+                name=section_data.name.strip(),
+                description=(section_data.description or "").strip() or None,
+                sort_order=next_section_order,
+            )
+            db.add(section)
+            db.flush()
+
+            created_subsections = []
+
+            for subsection_order, subsection_data in enumerate(
+                section_data.subsections, start=1
+            ):
+                subsection = BoqSubsection(
+                    section_id=section.id,
+                    name=subsection_data.name.strip(),
+                    description=(subsection_data.description or "").strip() or None,
+                    sort_order=subsection_order,
+                )
+                db.add(subsection)
+                db.flush()
+
+                created_items = []
+
+                for item_data in subsection_data.items:
+                    item = BoqItem(
+                        project_id=project.id,
+                        section_id=section.id,
+                        subsection_id=subsection.id,
+                        item_no=item_data.item_no.strip(),
+                        description=item_data.description.strip(),
+                        unit=item_data.unit.strip(),
+                        quantity=item_data.quantity,
+                        rate=item_data.rate,
+                    )
+                    db.add(item)
+                    db.flush()
+
+                    created_items.append({
+                        "id": item.id,
+                        "item_no": item.item_no,
+                        "description": item.description,
+                        "unit": item.unit,
+                        "quantity": item.quantity,
+                        "rate": item.rate,
+                    })
+
+                created_subsections.append({
+                    "id": subsection.id,
+                    "name": subsection.name,
+                    "sort_order": subsection.sort_order,
+                    "items": created_items,
+                })
+
+            created_sections.append({
+                "id": section.id,
+                "name": section.name,
+                "sort_order": section.sort_order,
+                "subsections": created_subsections,
+            })
+
+            next_section_order += 1
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "project_id": project.id,
+        "sections": created_sections,
+    }
+
 @router.put("/boq-items/{bid}")
 def update_boq(bid: int, body: BoqIn, db: Session = Depends(get_db)):
     item = find_boq(db, bid)
-    validate_boq_bill(db, item.project_id, body.bill_id)
     validate_boq_assignment(db, item.project_id, body.section_id, body.subsection_id)
 
     if body.item_no != item.item_no:
@@ -632,14 +715,13 @@ def update_boq(bid: int, body: BoqIn, db: Session = Depends(get_db)):
         )
         if duplicate:
             raise HTTPException(409, "This tender code is already used in this project.")
-        item.item_no = body.item_no
+        item.item_no = body.item_no.strip()
     item.description = body.description.strip()
     item.unit = body.unit.strip()
     item.rate = body.rate
     item.quantity = body.quantity
     item.section_id = body.section_id
     item.subsection_id = body.subsection_id
-    position_boq_item(db, item, body.bill_id, body.bill_order)
 
     db.commit()
     done, reports = boq_report_totals(db, bid)
@@ -663,22 +745,7 @@ def delete_boq(bid: int, db: Session = Depends(get_db)):
             f"This item is used in {count} report lines, so it cannot be deleted.",
         )
 
-    bill_id = item.bill_id
-    siblings = db.scalars(
-        select(BoqItem)
-        .where(
-            BoqItem.project_id == item.project_id,
-            BoqItem.bill_id == bill_id,
-            BoqItem.id != bid,
-        )
-        .order_by(BoqItem.bill_order, BoqItem.id)
-    ).all()
-
     db.delete(item)
-
-    for index, sibling in enumerate(siblings, start=1):
-        sibling.bill_order = index
-
     db.commit()
 
 @router.post("/boq-items/{bid}/verify", status_code=201)
@@ -1688,7 +1755,7 @@ def notifications(flagged: bool = True, pending: bool = False, db: Session = Dep
         return []
     rows = db.execute(select(Report, Project.code, Project.name, Site.name).join(Project, Project.id == Report.project_id).join(Site, Site.id == Report.site_id)
                       .where(Report.status.in_(statuses)).order_by(Report.report_date.desc(), Report.id.desc()).limit(15)).all()
-    return [dict(id=r.code, kind=r.status.lower(), title="Report returned for correction" if r.status == "Returned" else "Report awaiting review", text=f"{r.code} Ã‚Â· {pn}, {sn}", date=r.report_date, project_id=pc) for r, pc, pn, sn in rows]
+    return [dict(id=r.code, kind=r.status.lower(), title="Report returned for correction" if r.status == "Returned" else "Report awaiting review", text=f"{r.code} Ãƒâ€šÃ‚Â· {pn}, {sn}", date=r.report_date, project_id=pc) for r, pc, pn, sn in rows]
 
 # ---------- settings (profile, organization, notification choices)
 class SettingsIn(BaseModel):
@@ -1726,3 +1793,5 @@ def put_settings(body: SettingsIn, db: Session = Depends(get_db), admin: AdminUs
     r.notify_flagged, r.notify_new_report, r.notify_weekly = body.notify_flagged, body.notify_new_report, body.notify_weekly
     db.commit()
     return settings_out(r, admin.email)
+
+
