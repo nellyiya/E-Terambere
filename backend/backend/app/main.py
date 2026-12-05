@@ -184,6 +184,30 @@ def ensure_columns():
 
 
 
+def migrate_boq_item_no_to_text():
+    """Store tender BOQ codes as text, preserving values such as 1.0."""
+    if engine.dialect.name != "postgresql":
+        return
+
+    inspector = inspect(engine)
+    if "boq_items" not in inspector.get_table_names():
+        return
+
+    columns = {column["name"]: column for column in inspector.get_columns("boq_items")}
+    item_no = columns.get("item_no")
+    if item_no is None:
+        raise RuntimeError("Database migration failed: boq_items.item_no is missing.")
+
+    type_name = type(item_no["type"]).__name__.lower()
+    if type_name not in {"varchar", "string", "text"}:
+        with engine.begin() as connection:
+            connection.execute(text(
+                "ALTER TABLE boq_items ALTER COLUMN item_no "
+                "TYPE VARCHAR(50) USING item_no::text"
+            ))
+        print("Database migration: converted boq_items.item_no to VARCHAR(50).")
+
+
 def migrate_boq_bills():
     """Assign existing BOQ items to bills without changing tender codes."""
     with engine.begin() as connection:
@@ -353,8 +377,8 @@ async def lifespan(_: FastAPI):
 
     # Add missing columns to existing tables.
     ensure_columns()
-    migrate_boq_bills()
-
+    migrate_boq_item_no_to_text()
+    # migrate_boq_bills() remains disabled: tender BOQ items are not grouped into Bills.
     print("Database startup and migration checks completed.")
 
     yield
