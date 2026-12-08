@@ -10,11 +10,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from .admin import fin_progress, find_project, find_report, log_event, time_progress
+from .admin import fin_progress, find_project, find_report, log_event
 from .auth import admin_only
 from .costing import APPROVED, LABELS, cost_events, mkey, norm, period_args, require_approved_report
 from .db import get_db
-from .models import AdminUser, BoqItem, CostEntry, Project, ProjectRate, Report, ReportEquipment, ReportEvent, ReportMaterial, ReportWork, ReportWorkVerification, ReportWorker, Site, Subcontractor, SubcontractorCost
+from .models import AdminUser, BoqItem, BoqVerifiedProgress, CostEntry, Project, ProjectRate, Report, ReportEquipment, ReportEvent, ReportMaterial, ReportWork, ReportWorkVerification, ReportWorker, Site, Subcontractor, SubcontractorCost
 from .security import now
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin_only)])
 
@@ -597,35 +597,85 @@ def report_history(code: str, db: Session = Depends(get_db)):
 @router.get("/projects/{code}/progress")
 def project_progress(code: str, db: Session = Depends(get_db)):
     p = find_project(db, code)
-    # physical progress timeline
-    rows = db.execute(select(Report.report_date, func.sum(ReportWork.quantity * BoqItem.rate), func.count(func.distinct(Report.id)))
-                      .join(ReportWork, ReportWork.report_id == Report.id).join(BoqItem, BoqItem.id == ReportWork.boq_item_id)
-                      .where(Report.project_id == p.id, Report.status == APPROVED).group_by(Report.report_date).order_by(Report.report_date)).all()
-    cum, timeline = 0.0, []
-    for d, v, n in rows:
-        cum += float(v)
-        timeline.append(dict(date=d, work_value=int(round(float(v))), cumulative=int(round(cum)), progress=min(100, round(cum * 100 / p.contract_value)) if p.contract_value else 0, reports=n))
-    by_status = {k: v for k, v in db.execute(select(Report.status, func.count()).where(Report.project_id == p.id).group_by(Report.status)).all()}
-    # financial progress: use cost_events — the single source of truth used by dashboard and analytics
+
+    # Manual BOQ quantity verifications, grouped by the date Admin verified them.
+    manual_rows = db.execute(
+        select(
+            BoqVerifiedProgress.verification_date,
+            func.sum(BoqVerifiedProgress.verified_quantity * BoqItem.rate),
+        )
+        .join(BoqItem, BoqItem.id == BoqVerifiedProgress.boq_item_id)
+        .where(BoqItem.project_id == p.id)
+        .group_by(BoqVerifiedProgress.verification_date)
+    ).all()
+
+    # Report-work verifications, grouped by verification date.
+    report_rows = db.execute(
+        select(
+            ReportWorkVerification.verification_date,
+            func.sum(ReportWorkVerification.verified_quantity * BoqItem.rate),
+            func.count(func.distinct(Report.id)),
+        )
+        .join(ReportWork, ReportWork.id == ReportWorkVerification.report_work_id)
+        .join(Report, Report.id == ReportWork.report_id)
+        .join(BoqItem, BoqItem.id == ReportWork.boq_item_id)
+        .where(Report.project_id == p.id, Report.status == APPROVED)
+        .group_by(ReportWorkVerification.verification_date)
+    ).all()
+
+    # Combine both verification sources by date.
+    daily = {}
+    for verification_date, value in manual_rows:
+        daily.setdefault(verification_date, {"value": 0.0, "reports": 0})
+        daily[verification_date]["value"] += float(value or 0)
+
+    for verification_date, value, report_count in report_rows:
+        daily.setdefault(verification_date, {"value": 0.0, "reports": 0})
+        daily[verification_date]["value"] += float(value or 0)
+        daily[verification_date]["reports"] += report_count or 0
+
+    cum = 0.0
+    timeline = []
+    for verification_date in sorted(daily):
+        value = daily[verification_date]["value"]
+        cum += value
+        timeline.append(dict(
+            date=verification_date,
+            work_value=int(round(value)),
+            cumulative=int(round(cum)),
+            progress=min(100, round(cum * 100 / p.contract_value)) if p.contract_value else 0,
+            reports=daily[verification_date]["reports"],
+        ))
+
+    by_status = {
+        k: v for k, v in db.execute(
+            select(Report.status, func.count())
+            .where(Report.project_id == p.id)
+            .group_by(Report.status)
+        ).all()
+    }
+
+    # Financial progress uses the same recorded-cost source as the project list.
     events = cost_events(db, [p.id])
     total_costs = sum(amt for _, _, _, amt in events)
-    fin_pct = fin_progress(p.contract_value, total_costs)  # same function as the project header, list and dashboard
-    # time progress
-    today = date.today()
-    if p.start_date and p.end_date and p.end_date > p.start_date:
-        total_days = (p.end_date - p.start_date).days
-        elapsed = max(0, (min(today, p.end_date) - p.start_date).days)
-        remaining = max(0, (p.end_date - today).days)
-        time_pct = time_progress(p)  # same function as the project header, list and dashboard
-    else:
-        total_days = elapsed = remaining = time_pct = None
+    fin_pct = fin_progress(p.contract_value, total_costs)
+
     return {
         "contract_value": p.contract_value,
         "timeline": timeline,
         "reports": {k: by_status.get(k, 0) for k in ("Pending", "Approved", "Returned")},
-        "financial": {"total_costs": total_costs, "budget": p.contract_value, "remaining": p.contract_value - total_costs, "pct": fin_pct},
-        "time": {"start_date": p.start_date, "end_date": p.end_date, "total_days": total_days, "elapsed": elapsed, "remaining": remaining, "pct": time_pct},
+        "physical": {
+            "verified_work_value": int(round(cum)),
+            "pct": min(100, round(cum * 100 / p.contract_value)) if p.contract_value else 0,
+        },
+        "financial": {
+            "total_costs": total_costs,
+            "budget": p.contract_value,
+            "remaining": p.contract_value - total_costs,
+            "pct": fin_pct,
+        },
     }
+
 
 
 

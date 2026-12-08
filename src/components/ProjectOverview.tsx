@@ -6,20 +6,8 @@ import { dot } from '../pages/Projects'
 import ProjectFinancials from './ProjectFinancials'
 import { Bar, Card, Detail, num0 } from './ui/Card'
 
-const DAY = 864e5
-const ms = (v: unknown) => (typeof v === 'string' && v ? Date.parse(v) : NaN)
-const tl = (p: Project) => {
-  const a = ms(p.startDate), b = ms(p.endDate), now = Date.now()
-  const ok = !isNaN(a) && !isNaN(b) && b > a, done = p.status === 'Completed'
-  const pct = ok ? Math.max(0, Math.min(100, ((now - a) / (b - a)) * 100)) : 0
-  const left = ok ? Math.ceil((b - now) / DAY) : 0
-  const late = ok && !done && left < 0
-  const note = !ok ? 'Start and end dates are not set.' : done ? 'Project completed.' : now < a ? `Starts in ${Math.ceil((a - now) / DAY)} days.` : late ? `${-left} days past the expected completion.` : `${left} days left, ${Math.round(pct)}% of the planned time has passed.`
-  return { ok, done, pct, late, note }
-}
 export default function ProjectOverview({ p, base, search }: { p: Project; base: string; search: string }) {
   const sites = useQuery({ queryKey: ['sites', p.id], queryFn: () => listSites(p.id) })
-  const t = tl(p)
   return (<div className="space-y-4">
     {/* SUMMARY: contract value + timeline */}
     <section className="rounded-xl border border-slate-200 bg-white p-5">
@@ -32,16 +20,10 @@ export default function ProjectOverview({ p, base, search }: { p: Project; base:
       </div>
 
       <div className="mt-5 border-t border-slate-100 pt-4">
-        <div className="flex justify-between gap-4 text-xs text-slate-500">
+        <div className="flex flex-wrap justify-between gap-4 text-xs text-slate-500">
           <span>Start <span className="tnum ml-1 text-sm text-[#1c2e4e]">{dateText(p.startDate)}</span></span>
           <span>Expected end <span className="tnum ml-1 text-sm text-[#1c2e4e]">{dateText(p.endDate)}</span></span>
-        </div>
-        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-100">
-          <div className={`h-full rounded-full ${t.late ? 'bg-red-500' : 'bg-brand'}`} style={{ width: `${t.done ? 100 : t.pct}%`, transition: 'width 500ms ease' }} />
-        </div>
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <p className={t.late ? 'font-medium text-red-700' : 'text-slate-500'}>{t.note}</p>
-          {p.durationDays ? <p className="text-slate-400">{p.durationDays} days planned</p> : null}
+          {p.durationDays ? <span>Planned duration <span className="tnum ml-1 text-sm text-[#1c2e4e]">{p.durationDays} days</span></span> : null}
         </div>
       </div>
     </section>
@@ -53,8 +35,8 @@ export default function ProjectOverview({ p, base, search }: { p: Project; base:
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
       <Card title="Progress">
         <div className="space-y-5">
-          <Bar label="Physical" v={num0(p.progress)} />
-          <Bar label="Financial" v={num0(p.financialProgress)} />
+          <Bar label="Physical Progress" v={num0(p.progress)} />
+          <Bar label="Financial Progress" v={num0(p.financialProgress)} />
         </div>
       </Card>
       <Card title="Details" className="lg:col-span-2">

@@ -54,7 +54,7 @@ class ProjectIn(BaseModel):
 
 class BoqIn(BaseModel):
     # Tender item codes are text so values such as 1.0 and 1.1 stay exact.
-    item_no: str = Field(min_length=1, max_length=50, pattern=r"^\d+(?:\.\d+)?$")
+    item_no: str = Field(min_length=1, max_length=50)
     description: str = Field(min_length=2)
     unit: str = Field(min_length=1, max_length=20)
     rate: Decimal = Field(gt=0, le=10**10)
@@ -64,15 +64,17 @@ class BoqIn(BaseModel):
 
 
 class BoqSectionIn(BaseModel):
+    number: str = Field(default="", max_length=30)
     name: str = Field(min_length=2, max_length=120)
     description: str | None = Field(default=None, max_length=500)
 
 
 class BoqSubsectionIn(BaseModel):
+    number: str = Field(default="", max_length=30)
     name: str = Field(min_length=2, max_length=120)
     description: str | None = Field(default=None, max_length=500)
 class CombinedBoqItemIn(BaseModel):
-    item_no: str = Field(min_length=1, max_length=50, pattern=r"^\d+(?:\.\d+)?$")
+    item_no: str = Field(min_length=1, max_length=50)
     description: str = Field(min_length=2)
     unit: str = Field(min_length=1, max_length=20)
     quantity: float = Field(ge=0, le=10**9)
@@ -107,26 +109,48 @@ class ReportWorkVerifyIn(BaseModel):
     notes: str | None = Field(default=None, max_length=2000)
 
 # ---------- helpers
-def time_progress(p: 'Project') -> int:
-    """Physical progress: days elapsed as a share of total planned days. Pure date calculation, no reports needed."""
-    if not p.start_date or not p.end_date or p.end_date <= p.start_date:
-        return 0
-    total = (p.end_date - p.start_date).days
-    elapsed = max(0, (min(date.today(), p.end_date) - p.start_date).days)
-    return min(100, round(elapsed * 100 / total))
+def physical_progress(start_date: date | None, end_date: date | None) -> float:
+    """Physical progress based on elapsed days in the planned project timeline."""
+    if not start_date or not end_date:
+        return 0.0
 
-def fin_progress(contract: int, spent: int) -> int:
+    total_days = (end_date - start_date).days
+    if total_days <= 0:
+        return 100.0 if date.today() >= end_date else 0.0
+
+    elapsed_days = (date.today() - start_date).days
+    elapsed_days = max(0, min(elapsed_days, total_days))
+
+    return round(elapsed_days * 100 / total_days, 6)
+
+def fin_progress(contract: int, spent: int) -> float:
     """Financial progress: recorded costs as a share of the contract value, in percent.
     Not capped: 120 means the project has spent 20% more than the contract value, and that must stay visible."""
-    return round(spent * 100 / contract) if contract else 0
+    return round(spent * 100 / contract, 6) if contract else 0.0
 
 def stats(db: Session, ids: list[int]) -> dict[int, dict]:
     if not ids:
         return {}
     def q(stmt):
         return {r[0]: r[1] for r in db.execute(stmt).all()}
-    earned = q(select(BoqItem.project_id, func.sum(ReportWork.quantity * BoqItem.rate)).join(ReportWork, ReportWork.boq_item_id == BoqItem.id).join(Report, Report.id == ReportWork.report_id)
-               .where(BoqItem.project_id.in_(ids), Report.status == APPROVED).group_by(BoqItem.project_id))
+    manual_earned = q(
+        select(BoqItem.project_id, func.sum(BoqVerifiedProgress.verified_quantity * BoqItem.rate))
+        .join(BoqVerifiedProgress, BoqVerifiedProgress.boq_item_id == BoqItem.id)
+        .where(BoqItem.project_id.in_(ids))
+        .group_by(BoqItem.project_id)
+    )
+    report_earned = q(
+        select(BoqItem.project_id, func.sum(ReportWorkVerification.verified_quantity * BoqItem.rate))
+        .join(ReportWork, ReportWork.boq_item_id == BoqItem.id)
+        .join(ReportWorkVerification, ReportWorkVerification.report_work_id == ReportWork.id)
+        .join(Report, Report.id == ReportWork.report_id)
+        .where(BoqItem.project_id.in_(ids), Report.status == APPROVED)
+        .group_by(BoqItem.project_id)
+    )
+    earned = {
+        pid: float(manual_earned.get(pid) or 0) + float(report_earned.get(pid) or 0)
+        for pid in ids
+    }
     reports = q(select(Report.project_id, func.count()).where(Report.project_id.in_(ids)).group_by(Report.project_id))
     approved = q(select(Report.project_id, func.count()).where(Report.project_id.in_(ids), Report.status == APPROVED).group_by(Report.project_id))
     sites = q(select(Site.project_id, func.count()).where(Site.project_id.in_(ids)).group_by(Site.project_id))
@@ -135,7 +159,7 @@ def stats(db: Session, ids: list[int]) -> dict[int, dict]:
 
 def project_out(p: Project, s: dict) -> dict:
     return dict(id=p.code, name=p.name, project_type=p.project_type, client=p.client, consultant=p.consultant, location=p.location or p.district, start_date=p.start_date, end_date=p.end_date,
-                duration_days=(p.end_date - p.start_date).days if p.start_date and p.end_date else None, status=p.status, contract_value=p.contract_value, progress=time_progress(p), financial_progress=fin_progress(p.contract_value, s["spent"]), spent=s["spent"],
+                duration_days=(p.end_date - p.start_date).days if p.start_date and p.end_date else None, status=p.status, contract_value=p.contract_value, progress=physical_progress(p.start_date, p.end_date), financial_progress=fin_progress(p.contract_value, s["spent"]), spent=s["spent"],
                 sites=s["sites"], reports=s["reports"], supervisor=({"id": p.supervisor.id, "name": p.supervisor.name} if p.supervisor else None),
                 supervisors=[{"id": sv.id, "name": sv.name} for sv in p.supervisors])
 
@@ -388,6 +412,7 @@ def list_boq_sections(code: str, db: Session = Depends(get_db)):
         result.append({
             "id": section.id,
             "project_id": section.project_id,
+            "number": section.number or "",
             "name": section.name,
             "description": section.description,
             "sort_order": section.sort_order,
@@ -395,6 +420,7 @@ def list_boq_sections(code: str, db: Session = Depends(get_db)):
                 {
                     "id": sub.id,
                     "section_id": sub.section_id,
+                    "number": sub.number or "",
                     "name": sub.name,
                     "description": sub.description,
                     "sort_order": sub.sort_order,
@@ -418,6 +444,7 @@ def add_boq_section(code: str, body: BoqSectionIn, db: Session = Depends(get_db)
 
     section = BoqSection(
         project_id=project.id,
+        number=body.number.strip(),
         name=body.name.strip(),
         description=(body.description or "").strip() or None,
         sort_order=next_order,
@@ -429,6 +456,7 @@ def add_boq_section(code: str, body: BoqSectionIn, db: Session = Depends(get_db)
     return {
         "id": section.id,
         "project_id": section.project_id,
+        "number": section.number or "",
         "name": section.name,
         "description": section.description,
         "sort_order": section.sort_order,
@@ -439,10 +467,16 @@ def add_boq_section(code: str, body: BoqSectionIn, db: Session = Depends(get_db)
 @router.put("/boq-sections/{sid}")
 def update_boq_section(sid: int, body: BoqSectionIn, db: Session = Depends(get_db)):
     section = find_boq_section(db, sid)
+    section.number = body.number.strip()
     section.name = body.name.strip()
     section.description = (body.description or "").strip() or None
     db.commit()
-    return {"id": section.id, "name": section.name, "description": section.description}
+    return {
+        "id": section.id,
+        "number": section.number or "",
+        "name": section.name,
+        "description": section.description,
+    }
 
 
 @router.delete("/boq-sections/{sid}", status_code=204)
@@ -464,6 +498,7 @@ def add_boq_subsection(sid: int, body: BoqSubsectionIn, db: Session = Depends(ge
 
     subsection = BoqSubsection(
         section_id=section.id,
+        number=body.number.strip(),
         name=body.name.strip(),
         description=(body.description or "").strip() or None,
         sort_order=next_order,
@@ -475,6 +510,7 @@ def add_boq_subsection(sid: int, body: BoqSubsectionIn, db: Session = Depends(ge
     return {
         "id": subsection.id,
         "section_id": subsection.section_id,
+        "number": subsection.number or "",
         "name": subsection.name,
         "description": subsection.description,
         "sort_order": subsection.sort_order,
@@ -487,10 +523,17 @@ def update_boq_subsection(ssid: int, body: BoqSubsectionIn, db: Session = Depend
     if not subsection:
         raise HTTPException(404, "BOQ subsection not found.")
 
+    subsection.number = body.number.strip()
     subsection.name = body.name.strip()
     subsection.description = (body.description or "").strip() or None
     db.commit()
-    return {"id": subsection.id, "section_id": subsection.section_id, "name": subsection.name}
+    return {
+        "id": subsection.id,
+        "section_id": subsection.section_id,
+        "number": subsection.number or "",
+        "name": subsection.name,
+        "description": subsection.description,
+    }
 
 
 @router.delete("/boq-subsections/{ssid}", status_code=204)
@@ -973,7 +1016,7 @@ def get_supervisor(sid: int, db: Session = Depends(get_db)):
     reports = db.execute(select(Report, Project.name, Site.name).join(Project, Project.id == Report.project_id).join(Site, Site.id == Report.site_id)
                          .where(Report.supervisor_id == sid).order_by(Report.report_date.desc(), Report.id.desc()).limit(200)).all()
     return {**sup_out(s, sup_stats(db, [sid])[sid]),
-            "project_list": [dict(id=p.code, name=p.name, district=p.district, status=p.status, progress=time_progress(p), financial_progress=fin_progress(p.contract_value, pst[p.id]["spent"]), supervisors=[{"id": sv.id, "name": sv.name} for sv in p.supervisors]) for p in projects],
+            "project_list": [dict(id=p.code, name=p.name, district=p.district, status=p.status, progress=physical_progress(p.start_date, p.end_date), financial_progress=fin_progress(p.contract_value, pst[p.id]["spent"]), supervisors=[{"id": sv.id, "name": sv.name} for sv in p.supervisors]) for p in projects],
             "report_list": [dict(id=r.code, date=r.report_date, project_name=pn, site=sn, activity=r.activity, status=r.status) for r, pn, sn in reports]}
 
 @router.put("/supervisors/{sid}")
@@ -1497,7 +1540,7 @@ def work_done(project: str | None = None, site: str | None = None, date_from: da
 # ---------- finance
 def finance_of(p: Project, s: dict) -> dict:
     f_cost = round(s["spent"] * p.contract_value / s["earned"]) if s["earned"] > 0 else None
-    return dict(id=p.code, name=p.name, contract_value=p.contract_value, spent=s["spent"], earned=s["earned"], profit=s["earned"] - s["spent"], progress=time_progress(p),
+    return dict(id=p.code, name=p.name, contract_value=p.contract_value, spent=s["spent"], earned=s["earned"], profit=s["earned"] - s["spent"], progress=physical_progress(p.start_date, p.end_date),
                 forecast_cost=f_cost, forecast_profit=(p.contract_value - f_cost) if f_cost is not None else None)
 
 @router.get("/finance/projects")
@@ -1527,7 +1570,7 @@ def finance_one(code: str, db: Session = Depends(get_db)):
 def dashboard(db: Session = Depends(get_db)):
     projects = db.scalars(select(Project)).all()
     st = stats(db, [p.id for p in projects])
-    progs = [time_progress(p) for p in projects]
+    progs = [physical_progress(p.start_date, p.end_date) for p in projects]
     per_day = db.execute(select(Report.report_date, func.count()).group_by(Report.report_date).order_by(Report.report_date)).all()
     by_cat: dict[str, int] = {}
     for _, _, cat, amt in cost_events(db, [p.id for p in projects]):
@@ -1793,5 +1836,11 @@ def put_settings(body: SettingsIn, db: Session = Depends(get_db), admin: AdminUs
     r.notify_flagged, r.notify_new_report, r.notify_weekly = body.notify_flagged, body.notify_new_report, body.notify_weekly
     db.commit()
     return settings_out(r, admin.email)
+
+
+
+
+
+
 
 

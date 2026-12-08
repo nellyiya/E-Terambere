@@ -1,4 +1,4 @@
-import os
+﻿import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -54,6 +54,12 @@ NEW_COLUMNS = {
         ("rate", "BIGINT"),
         ("notes", "TEXT"),
         ("number", "INTEGER"),
+    ],
+    "boq_sections": [
+        ("number", "VARCHAR(30) NOT NULL DEFAULT ''"),
+    ],
+    "boq_subsections": [
+        ("number", "VARCHAR(30) NOT NULL DEFAULT ''"),
     ],
     "boq_items": [
         ("quantity", "NUMERIC(14,2)"),
@@ -440,3 +446,4 @@ app.mount(
 @app.get("/health")
 def health():
     return {"ok": True}
+

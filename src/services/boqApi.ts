@@ -1,4 +1,4 @@
-
+﻿
 import { api } from '../lib/api'
 import type { Filters } from './reports'
 
@@ -18,6 +18,7 @@ export const boqKeys = [
 
 export interface BoqSubsection {
   id: number
+  number: string
   name: string
   description: string | null
   sortOrder: number
@@ -25,6 +26,7 @@ export interface BoqSubsection {
 
 export interface BoqSection {
   id: number
+  number: string
   name: string
   description: string | null
   sortOrder: number
@@ -71,6 +73,7 @@ interface RawBoqItem {
 
 interface RawSubsection {
   id: number
+  number?: string
   name: string
   description: string | null
   sort_order: number
@@ -78,6 +81,7 @@ interface RawSubsection {
 
 interface RawSection {
   id: number
+  number?: string
   name: string
   description: string | null
   sort_order: number
@@ -111,11 +115,13 @@ export const listBoqSections = async (code: string): Promise<BoqSection[]> =>
   ((await api.get(`/projects/${code}/boq-sections`)).data as RawSection[])
     .map(section => ({
       id: section.id,
+      number: section.number ?? "",
       name: section.name,
       description: section.description,
       sortOrder: section.sort_order,
       subsections: (section.subsections ?? []).map(sub => ({
         id: sub.id,
+        number: sub.number ?? "",
         name: sub.name,
         description: sub.description,
         sortOrder: sub.sort_order,
@@ -129,7 +135,7 @@ export interface BoqInput {
   unit: string
   rate: number
   quantity: number | null
-  section_id: number
+  section_id: number | null
   subsection_id: number | null
 }
 
@@ -145,22 +151,22 @@ export const deleteBoqItem = async (id: number) => {
 
 export const createBoqSection = async (
   code: string,
-  data: { name: string; description: string | null },
+  data: { number?: string; name: string; description: string | null },
 ) => (await api.post(`/projects/${code}/boq-sections`, data)).data
 
 export const createBoqSubsection = async (
   sectionId: number,
-  data: { name: string; description: string | null },
+  data: { number?: string; name: string; description: string | null },
 ) => (await api.post(`/boq-sections/${sectionId}/subsections`, data)).data
 
 export const updateBoqSection = async (
   sectionId: number,
-  data: { name: string; description: string | null },
+  data: { number?: string; name: string; description: string | null },
 ) => (await api.put(`/boq-sections/${sectionId}`, data)).data
 
 export const updateBoqSubsection = async (
   subsectionId: number,
-  data: { name: string; description: string | null },
+  data: { number?: string; name: string; description: string | null },
 ) => (await api.put(`/boq-subsections/${subsectionId}`, data)).data
 
 // Complete BOQ creation
@@ -287,3 +293,5 @@ export const fetchAllWorkDone = async (f: Filters) => {
     }
   }
 }
+
+

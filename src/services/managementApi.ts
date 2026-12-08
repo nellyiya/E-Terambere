@@ -38,7 +38,7 @@ export const getProgress = async (code: string) => (await api.get(`/projects/${c
   timeline: { date: string; work_value: number; cumulative: number; progress: number; reports: number }[]
   reports: Record<string, number>
   financial: { total_costs: number; budget: number; remaining: number; pct: number }
-  time: { start_date: string | null; end_date: string | null; total_days: number | null; elapsed: number | null; remaining: number | null; pct: number | null }
+  physical: { verified_work_value: number; pct: number }
 }
 
 

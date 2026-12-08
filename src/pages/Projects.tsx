@@ -1,4 +1,4 @@
-import { useQuery, keepPreviousData } from '@tanstack/react-query'
+﻿import { useQuery, keepPreviousData } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Plus, FolderKanban, LayoutGrid, List, Activity, CheckCircle2, Clock } from 'lucide-react'
 import { useState } from 'react'
@@ -82,10 +82,10 @@ export default function Projects() {
   const s = stats.data
 
   const cards = [
-    { label: 'Total Projects', value: s?.total ?? '–', icon: FolderKanban },
-    { label: 'Active Projects', value: s?.active ?? '–', icon: Activity },
-    { label: 'Completed Projects', value: s?.completed ?? '–', icon: CheckCircle2 },
-    { label: 'Delayed Projects', value: s?.delayed ?? '–', icon: Clock },
+    { label: 'Total Projects', value: s?.total ?? 'â€“', icon: FolderKanban },
+    { label: 'Active Projects', value: s?.active ?? 'â€“', icon: Activity },
+    { label: 'Completed Projects', value: s?.completed ?? 'â€“', icon: CheckCircle2 },
+    { label: 'Delayed Projects', value: s?.delayed ?? 'â€“', icon: Clock },
   ]
 
 
@@ -113,7 +113,7 @@ export default function Projects() {
         <option value="">All Statuses</option>
         {Object.keys(badge).map(st => <option key={st} value={st}>{st}</option>)}
       </select>
-      <input value={q.search} onChange={e => set('q', e.target.value)} placeholder="Search by name, ID or district…" className="min-w-60 flex-1 rounded-lg border border-slate-200 px-4 py-2 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/20" />
+      <input value={q.search} onChange={e => set('q', e.target.value)} placeholder="Search by name, ID or districtâ€¦" className="min-w-60 flex-1 rounded-lg border border-slate-200 px-4 py-2 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/20" />
       <div className="flex rounded-lg bg-slate-100 p-1">
         <button onClick={() => set('view', 'grid')} aria-label="Grid view" className={`rounded-md px-3 py-1.5 ${view === 'grid' ? 'bg-white shadow-sm' : 'text-slate-500'}`}><LayoutGrid size={16} /></button>
         <button onClick={() => set('view', 'list')} aria-label="List view" className={`rounded-md px-3 py-1.5 ${view === 'list' ? 'bg-white shadow-sm' : 'text-slate-500'}`}><List size={16} /></button>
@@ -121,7 +121,7 @@ export default function Projects() {
     </div>
 
     {error ? <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">Could not load projects. {errMsg(error)} <button onClick={() => refetch()} className="underline">Try again</button></div>
-      : isLoading ? <p className="text-sm text-slate-500">Loading projects…</p>
+      : isLoading ? <p className="text-sm text-slate-500">Loading projectsâ€¦</p>
       : !data?.rows.length ? <div className="rounded-2xl border border-dashed border-slate-300 p-12 text-center text-slate-500">{!q.search && !q.status ? 'No projects yet. Click Add Project to create your first one.' : 'No projects match these filters. Clear the search or choose another status.'}</div>
       : view === 'grid' ? <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">{data.rows.map(p => (
         <Link key={p.id} to={`/projects/${p.id}/overview`} className="group card-shadow flex flex-col rounded-3xl border border-slate-200 bg-white p-5 transition duration-300 hover:-translate-y-0.5 hover:shadow-lg">
@@ -132,13 +132,14 @@ export default function Projects() {
                 <h3 className="min-w-0 truncate text-base font-semibold capitalize leading-7" title={p.name}>{p.name.toLowerCase()}</h3>
                 <span className={`shrink-0 whitespace-nowrap rounded-full px-3 py-0.5 text-xs font-medium ${tone(p.status).tag}`}>{p.status}</span>
               </div>
-              <p className="mt-0.5 text-sm text-slate-500"><span className="capitalize">{p.location.toLowerCase()}</span> · {p.id}</p>
+              <p className="mt-0.5 text-sm text-slate-500"><span className="capitalize">{p.location.toLowerCase()}</span> Â· {p.id}</p>
             </div>
           </div>
 
           <div className="mt-5 space-y-2">
-            <PBar label="Progress" v={p.progress} />
-            {p.financialProgress > 100 && <p className="text-xs font-medium text-red-700">Over budget · {p.financialProgress}% of contract spent</p>}
+            <PBar label="Physical Progress" v={p.progress} />
+            <PBar label="Financial Progress" v={p.financialProgress} />
+            {p.financialProgress > 100 && <p className="text-xs font-medium text-red-700">Over budget Â· {p.financialProgress}% of contract spent</p>}
           </div>
 
           <div className="mt-5 flex items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs text-slate-500">
@@ -146,7 +147,7 @@ export default function Projects() {
               {p.supervisor && <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-brand/10 text-[10px] font-semibold text-brand">{p.supervisor.split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase()}</span>}
               <span className="truncate capitalize">{p.supervisor ? p.supervisor.toLowerCase() : 'No supervisor yet'}</span>
             </span>
-            <span className="shrink-0">{p.sites} {p.sites === 1 ? 'site' : 'sites'} · {p.reports} {p.reports === 1 ? 'report' : 'reports'}</span>
+            <span className="shrink-0">{p.sites} {p.sites === 1 ? 'site' : 'sites'} Â· {p.reports} {p.reports === 1 ? 'report' : 'reports'}</span>
           </div>
         </Link>))}</div>
       : <div className="card-shadow overflow-x-auto rounded-3xl border border-slate-200 bg-white"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-slate-500"><tr>{['ID', 'Project', 'Location', 'Status', 'Physical', 'Financial', 'Sites', 'Reports'].map(h => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>
@@ -157,4 +158,5 @@ export default function Projects() {
     {adding && <AddProjectDialog onClose={() => setAdding(false)} />}
   </div>)
 }
+
 
