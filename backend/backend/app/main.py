@@ -1,4 +1,4 @@
-import os
+﻿import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -102,10 +102,12 @@ NEW_COLUMNS = {
         ("fuel_opening", "NUMERIC(10,2)"),
         ("rate_snapshot", "BIGINT"),
         ("rate_source", "VARCHAR(24)"),
+        ("equipment_register_id", "INTEGER REFERENCES equipment_register(id) ON DELETE SET NULL"),
     ],
       "report_materials": [
         ("rate_snapshot", "BIGINT"),
         ("rate_source", "VARCHAR(24)"),
+        ("material_register_id", "INTEGER REFERENCES material_register(id) ON DELETE SET NULL"),
     ],
     "boq_verified_progress": [
         ("number", "INTEGER"),
@@ -526,4 +528,5 @@ app.mount(
 @app.get("/health")
 def health():
     return {"ok": True}
+
 

@@ -1,5 +1,5 @@
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { LayoutDashboard, FolderKanban, Users, FileText, HardHat, Wallet, Settings, ChevronsLeft, LogOut } from 'lucide-react'
+﻿import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { LayoutDashboard, FolderKanban, Users, FileText, HardHat, Wallet, Settings, ChevronsLeft, LogOut, Truck, Package } from 'lucide-react'
 import { useCallback, useState, type CSSProperties } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { clearToken } from '../lib/auth'
@@ -9,7 +9,7 @@ import GlobalSearch from './GlobalSearch'
 import Notifications from './Notifications'
 import ThemeToggle from './ThemeToggle'
 export const nav = [
-  ['Dashboard','/dashboard',LayoutDashboard],['Projects','/projects',FolderKanban],['Supervisors','/supervisors',Users],['Labor','/wages',Wallet],['Daily Reports','/reports',FileText],
+  ['Dashboard','/dashboard',LayoutDashboard],['Projects','/projects',FolderKanban],['Supervisors','/supervisors',Users],['Labor','/wages',Wallet],['Equipment','/equipment',Truck],['Materials','/materials',Package],['Daily Reports','/reports',FileText],
   ['Project Management','/project-management',Wallet],['Settings','/settings',Settings]] as const
 // Brand teal from the target design. Set here so the whole app picks it up without editing the CSS file.
 const theme = { '--color-brand': '#1c8578' } as CSSProperties
@@ -61,3 +61,4 @@ export default function Layout() {
       </div>
     </div>)
 }
+

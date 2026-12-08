@@ -43,3 +43,69 @@ export const getProgress = async (code: string) => (await api.get(`/projects/${c
 
 
 
+
+// ----------------------------------------------------------------
+// Project equipment and material registers
+
+export interface EquipmentRegister {
+  id: number
+  project_id: number
+  name: string
+  plate_no: string
+  unit: string
+  quantity: number
+  unit_price: number
+  amount: number
+}
+
+export interface EquipmentRegisterInput {
+  name: string
+  plate_no: string
+  unit: string
+  quantity: number
+  unit_price: number
+}
+
+export interface MaterialRegister {
+  id: number
+  project_id: number
+  description: string
+  unit: string
+  opening_stock: number
+  stock_in: number
+  balance: number
+  used: number
+  closing_stock: number
+}
+
+export interface MaterialRegisterInput {
+  description: string
+  unit: string
+  opening_stock: number
+}
+
+export const getEquipmentRegister = async (code: string) =>
+  (await api.get(`/projects/${code}/equipment-register`)).data as EquipmentRegister[]
+
+export const createEquipmentRegister = async (code: string, d: EquipmentRegisterInput) =>
+  (await api.post(`/projects/${code}/equipment-register`, d)).data as EquipmentRegister
+
+export const updateEquipmentRegister = async (id: number, d: EquipmentRegisterInput) =>
+  (await api.put(`/equipment-register/${id}`, d)).data as EquipmentRegister
+
+export const deleteEquipmentRegister = async (id: number) => {
+  await api.delete(`/equipment-register/${id}`)
+}
+
+export const getMaterialRegister = async (code: string) =>
+  (await api.get(`/projects/${code}/material-register`)).data as MaterialRegister[]
+
+export const createMaterialRegister = async (code: string, d: MaterialRegisterInput) =>
+  (await api.post(`/projects/${code}/material-register`, d)).data as MaterialRegister
+
+export const updateMaterialRegister = async (id: number, d: MaterialRegisterInput) =>
+  (await api.put(`/material-register/${id}`, d)).data as MaterialRegister
+
+export const deleteMaterialRegister = async (id: number) => {
+  await api.delete(`/material-register/${id}`)
+}

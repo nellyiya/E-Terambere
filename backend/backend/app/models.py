@@ -1,4 +1,4 @@
-from datetime import date, datetime
+﻿from datetime import date, datetime
 from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, LargeBinary, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .db import Base
@@ -201,10 +201,42 @@ class ReportActivity(Base):
     location: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
 
+class EquipmentRegister(Base):
+    __tablename__ = "equipment_register"
+    __table_args__ = (
+        UniqueConstraint("project_id", "name", "plate_no"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(120))
+    plate_no: Mapped[str] = mapped_column(String(40))
+    unit: Mapped[str] = mapped_column(String(20))
+    quantity: Mapped[float] = mapped_column(Numeric(14, 2))
+    unit_price: Mapped[float] = mapped_column(Numeric(18, 2))
+
+
+class MaterialRegister(Base):
+    __tablename__ = "material_register"
+    __table_args__ = (
+        UniqueConstraint("project_id", "description", "unit"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    description: Mapped[str] = mapped_column(String(160))
+    unit: Mapped[str] = mapped_column(String(20))
+    opening_stock: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
+
 class ReportEquipment(Base):
     __tablename__ = "report_equipment"
     id: Mapped[int] = mapped_column(primary_key=True)
     report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), index=True)
+    equipment_register_id: Mapped[int | None] = mapped_column(ForeignKey("equipment_register.id", ondelete="SET NULL"), nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(120))
     details: Mapped[str | None] = mapped_column(String(200), nullable=True)
     hours: Mapped[float] = mapped_column(Numeric(6, 2), default=0)
@@ -223,6 +255,7 @@ class ReportMaterial(Base):
     __tablename__ = "report_materials"
     id: Mapped[int] = mapped_column(primary_key=True)
     report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), index=True)
+    material_register_id: Mapped[int | None] = mapped_column(ForeignKey("material_register.id", ondelete="SET NULL"), nullable=True, index=True)
     kind: Mapped[str] = mapped_column(String(10))
     name: Mapped[str] = mapped_column(String(100))
     quantity: Mapped[float] = mapped_column(Numeric(14, 2))
@@ -416,3 +449,4 @@ class ProjectLaborCategory(Base):
         onupdate=func.now(),
         nullable=True,
     )
+

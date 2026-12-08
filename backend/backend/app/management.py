@@ -1,4 +1,4 @@
-"""Project Management: the five-category table, the detail behind each category, review actions on daily reports,
+﻿"""Project Management: the five-category table, the detail behind each category, review actions on daily reports,
 manually managed Subcontractors, the rates Admin records, and the progress timeline.
 Everything report-based counts APPROVED reports only. Nothing here changes what a supervisor submitted."""
 import re
@@ -14,7 +14,7 @@ from .admin import fin_progress, find_project, find_report, log_event
 from .auth import admin_only
 from .costing import APPROVED, LABELS, cost_events, mkey, norm, period_args, require_approved_report
 from .db import get_db
-from .models import AdminUser, BoqItem, BoqVerifiedProgress, CostEntry, Project, ProjectRate, Report, ReportEquipment, ReportEvent, ReportMaterial, ReportWork, ReportWorkVerification, ReportWorker, Site, Subcontractor, SubcontractorCost
+from .models import AdminUser, BoqItem, BoqVerifiedProgress, CostEntry, EquipmentRegister, MaterialRegister, Project, ProjectRate, Report, ReportEquipment, ReportEvent, ReportMaterial, ReportWork, ReportWorkVerification, ReportWorker, Site, Subcontractor, SubcontractorCost
 from .security import now
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin_only)])
 
@@ -128,7 +128,7 @@ def labour_groups(db: Session, pid: int, a, b) -> list[dict]:
             continue  # a role listed with nobody working that period
         rates = [dict(wage=w, person_days=v[0], amount=v[1]) for w, v in sorted(x["by_rate"].items()) if v[0]]
         out.append(dict(key=k, role=x["role"], days=len(x["dates"]), person_days=x["pd"], amount=x["amount"], rate=rates[0]["wage"] if len(rates) == 1 else None, rates=rates,
-                        calc=" + ".join(f"{r['person_days']:,} person-days × {r['wage']:,}" for r in rates) + f" = {x['amount']:,} RWF", records=[r for r in x["records"] if r["headcount"]]))
+                        calc=" + ".join(f"{r['person_days']:,} person-days Ã— {r['wage']:,}" for r in rates) + f" = {x['amount']:,} RWF", records=[r for r in x["records"] if r["headcount"]]))
     return out
 
 def material_groups(db: Session, pid: int, a, b) -> list[dict]:
@@ -339,6 +339,221 @@ def management_section(code: str, section: Literal["equipment", "labour", "mater
         return {"period": period_out(period), **other_costs(db, p.id, a, b)}
     fn = {"equipment": equipment_groups, "labour": labour_groups, "materials": material_groups, "subcontractors": subcontractor_groups}[section]
     return {"period": period_out(period), "groups": fn(db, p.id, a, b)}
+
+# ---------------------------------------------------------------- equipment and material registers
+
+class EquipmentRegisterIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    plate_no: str = Field(min_length=1, max_length=40)
+    unit: str = Field(min_length=1, max_length=20)
+    quantity: float = Field(gt=0)
+    unit_price: float = Field(ge=0)
+
+
+class MaterialRegisterIn(BaseModel):
+    description: str = Field(min_length=1, max_length=160)
+    unit: str = Field(min_length=1, max_length=20)
+    opening_stock: float = Field(ge=0)
+
+
+def equipment_register_out(row: EquipmentRegister) -> dict:
+    return {
+        "id": row.id,
+        "project_id": row.project_id,
+        "name": row.name,
+        "plate_no": row.plate_no,
+        "unit": row.unit,
+        "quantity": float(row.quantity),
+        "unit_price": float(row.unit_price),
+        "amount": float(row.quantity) * float(row.unit_price),
+    }
+
+
+def material_register_out(row: MaterialRegister, db: Session) -> dict:
+    stock_in = db.scalar(
+        select(func.coalesce(func.sum(ReportMaterial.quantity), 0))
+        .join(Report, Report.id == ReportMaterial.report_id)
+        .where(
+            ReportMaterial.material_register_id == row.id,
+            ReportMaterial.kind == "received",
+            Report.status == APPROVED,
+        )
+    ) or 0
+
+    used = db.scalar(
+        select(func.coalesce(func.sum(ReportMaterial.quantity), 0))
+        .join(Report, Report.id == ReportMaterial.report_id)
+        .where(
+            ReportMaterial.material_register_id == row.id,
+            ReportMaterial.kind == "used",
+            Report.status == APPROVED,
+        )
+    ) or 0
+
+    opening = float(row.opening_stock)
+    stock_in = float(stock_in)
+    used = float(used)
+    balance = opening + stock_in
+    closing = balance - used
+
+    return {
+        "id": row.id,
+        "project_id": row.project_id,
+        "description": row.description,
+        "unit": row.unit,
+        "opening_stock": opening,
+        "stock_in": stock_in,
+        "balance": balance,
+        "used": used,
+        "closing_stock": closing,
+    }
+
+
+@router.get("/projects/{code}/equipment-register")
+def list_equipment_register(code: str, db: Session = Depends(get_db)):
+    p = find_project(db, code)
+    rows = db.scalars(
+        select(EquipmentRegister)
+        .where(EquipmentRegister.project_id == p.id)
+        .order_by(EquipmentRegister.id)
+    ).all()
+    return [equipment_register_out(row) for row in rows]
+
+
+@router.post("/projects/{code}/equipment-register", status_code=201)
+def add_equipment_register(code: str, body: EquipmentRegisterIn, db: Session = Depends(get_db)):
+    p = find_project(db, code)
+    name, plate = body.name.strip(), body.plate_no.strip()
+
+    duplicate = db.scalar(
+        select(EquipmentRegister).where(
+            EquipmentRegister.project_id == p.id,
+            EquipmentRegister.name == name,
+            EquipmentRegister.plate_no == plate,
+        )
+    )
+    if duplicate:
+        raise HTTPException(409, "This equipment is already registered for the project.")
+
+    row = EquipmentRegister(
+        project_id=p.id,
+        name=name,
+        plate_no=plate,
+        unit=body.unit.strip(),
+        quantity=body.quantity,
+        unit_price=body.unit_price,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return equipment_register_out(row)
+
+
+@router.put("/equipment-register/{rid}")
+def edit_equipment_register(rid: int, body: EquipmentRegisterIn, db: Session = Depends(get_db)):
+    row = db.get(EquipmentRegister, rid)
+    if not row:
+        raise HTTPException(404, "Equipment register entry not found.")
+
+    name, plate = body.name.strip(), body.plate_no.strip()
+    duplicate = db.scalar(
+        select(EquipmentRegister).where(
+            EquipmentRegister.project_id == row.project_id,
+            EquipmentRegister.name == name,
+            EquipmentRegister.plate_no == plate,
+            EquipmentRegister.id != rid,
+        )
+    )
+    if duplicate:
+        raise HTTPException(409, "This equipment is already registered for the project.")
+
+    row.name, row.plate_no = name, plate
+    row.unit = body.unit.strip()
+    row.quantity, row.unit_price = body.quantity, body.unit_price
+    db.commit()
+    db.refresh(row)
+    return equipment_register_out(row)
+
+
+@router.delete("/equipment-register/{rid}", status_code=204)
+def delete_equipment_register(rid: int, db: Session = Depends(get_db)):
+    row = db.get(EquipmentRegister, rid)
+    if not row:
+        raise HTTPException(404, "Equipment register entry not found.")
+    db.delete(row)
+    db.commit()
+
+
+@router.get("/projects/{code}/material-register")
+def list_material_register(code: str, db: Session = Depends(get_db)):
+    p = find_project(db, code)
+    rows = db.scalars(
+        select(MaterialRegister)
+        .where(MaterialRegister.project_id == p.id)
+        .order_by(MaterialRegister.id)
+    ).all()
+    return [material_register_out(row, db) for row in rows]
+
+
+@router.post("/projects/{code}/material-register", status_code=201)
+def add_material_register(code: str, body: MaterialRegisterIn, db: Session = Depends(get_db)):
+    p = find_project(db, code)
+    description, unit = body.description.strip(), body.unit.strip()
+
+    duplicate = db.scalar(
+        select(MaterialRegister).where(
+            MaterialRegister.project_id == p.id,
+            MaterialRegister.description == description,
+            MaterialRegister.unit == unit,
+        )
+    )
+    if duplicate:
+        raise HTTPException(409, "This material is already registered for the project.")
+
+    row = MaterialRegister(
+        project_id=p.id,
+        description=description,
+        unit=unit,
+        opening_stock=body.opening_stock,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return material_register_out(row, db)
+
+
+@router.put("/material-register/{rid}")
+def edit_material_register(rid: int, body: MaterialRegisterIn, db: Session = Depends(get_db)):
+    row = db.get(MaterialRegister, rid)
+    if not row:
+        raise HTTPException(404, "Material register entry not found.")
+
+    description, unit = body.description.strip(), body.unit.strip()
+    duplicate = db.scalar(
+        select(MaterialRegister).where(
+            MaterialRegister.project_id == row.project_id,
+            MaterialRegister.description == description,
+            MaterialRegister.unit == unit,
+            MaterialRegister.id != rid,
+        )
+    )
+    if duplicate:
+        raise HTTPException(409, "This material is already registered for the project.")
+
+    row.description, row.unit = description, unit
+    row.opening_stock = body.opening_stock
+    db.commit()
+    db.refresh(row)
+    return material_register_out(row, db)
+
+
+@router.delete("/material-register/{rid}", status_code=204)
+def delete_material_register(rid: int, db: Session = Depends(get_db)):
+    row = db.get(MaterialRegister, rid)
+    if not row:
+        raise HTTPException(404, "Material register entry not found.")
+    db.delete(row)
+    db.commit()
 
 # ---------------------------------------------------------------- rates (machines per hour, materials per unit)
 class RateIn(BaseModel):
@@ -675,6 +890,8 @@ def project_progress(code: str, db: Session = Depends(get_db)):
             "pct": fin_pct,
         },
     }
+
+
 
 
 
