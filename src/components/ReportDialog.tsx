@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, X, ImagePlus, ClipboardList, Hammer, Wrench, Truck, Package, Users, Flag, Camera, MessageSquare, type LucideIcon } from 'lucide-react'
 import ConfirmDialog from './ConfirmDialog'
 import { errMsg } from '../lib/api'
-import { getWageCategories } from '../services/wages'
+import { getProjectLaborCategories } from '../services/wages'
 import {
   createReport, getFilterData, getReport, getSuggestions, listBoq,
   reportKeys, updateReport, uploadReportPhoto,
@@ -257,21 +257,21 @@ function Form({
   })
 
   const { data: wageCategories = [], isLoading: wagesLoading, error: wagesError } = useQuery({
-    queryKey: ['wage-categories'],
-    queryFn: getWageCategories,
+    queryKey: ['project-labor-categories', v.project],
+    queryFn: () => getProjectLaborCategories(v.project),
+    enabled: !!v.project,
   })
 
   const sites = fd?.projects.find(p => p.id === v.project)?.sites ?? []
 
-  // Active categories come from Admin Labor. Existing report roles are
-  // retained with their saved labor-rate snapshot, even if now inactive.
+  // Active categories belong to the selected project. Keep saved report roles
+  // as fallback options when a category has since been deactivated or renamed.
+  const activeWageCategories = wageCategories.filter(c => c.is_active)
   const workerOptions = [
-    ...wageCategories
-      .filter(c => c.is_active)
-      .map(c => ({ role: c.name, daily_wage: c.daily_wage })),
+    ...activeWageCategories.map(c => ({ role: c.name, daily_wage: c.daily_wage })),
     ...wk
       .filter(w => w.role.trim())
-      .filter(w => !wageCategories.some(
+      .filter(w => !activeWageCategories.some(
         c => c.name.toLowerCase() === w.role.toLowerCase()
       ))
       .map(w => ({ role: w.role, daily_wage: num(w.wage) })),

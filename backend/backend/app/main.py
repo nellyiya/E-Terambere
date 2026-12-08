@@ -1,4 +1,4 @@
-﻿import os
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -38,6 +38,12 @@ NEW_COLUMNS = {
     "supervisors": [
         ("password_hash", "VARCHAR(300)"),
         ("must_change_password", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ],
+    "report_workers": [
+        (
+            "labor_category_id",
+            "INTEGER REFERENCES project_labor_categories(id) ON DELETE SET NULL",
+        ),
     ],
     "reports": [
         ("number", "INTEGER"),
@@ -189,6 +195,79 @@ def ensure_columns():
             )
 
 
+
+def migrate_project_labor_categories():
+    """
+    Create project-specific labor categories for existing projects
+    and link historical report workers without changing wage snapshots.
+
+    Runs only once. The migration marker is committed together with
+    the data changes, so a failure can safely be retried.
+    """
+    migration_name = "project_specific_labor_categories_v1"
+
+    with engine.begin() as connection:
+        connection.execute(text("""
+            CREATE TABLE IF NOT EXISTS app_migrations (
+                name VARCHAR(100) PRIMARY KEY,
+                applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """))
+
+        already_applied = connection.execute(
+            text("""
+                SELECT 1
+                FROM app_migrations
+                WHERE name = :name
+            """),
+            {"name": migration_name},
+        ).scalar_one_or_none()
+
+        if already_applied:
+            print("Project labor category migration already completed.")
+            return
+
+        # Copy global defaults into every existing project.
+        # Preserve any customized rate already stored in ProjectRate.
+        connection.execute(text("""
+            INSERT INTO project_labor_categories
+                (project_id, name, daily_wage, is_active)
+            SELECT
+                p.id,
+                wc.name,
+                COALESCE(pr.rate, wc.daily_wage),
+                wc.is_active
+            FROM projects p
+            CROSS JOIN worker_categories wc
+            LEFT JOIN project_rates pr
+                ON pr.project_id = p.id
+                AND pr.kind = 'labour'
+                AND pr.key = 'worker-category:' || CAST(wc.id AS VARCHAR)
+            ON CONFLICT (project_id, name) DO NOTHING
+        """))
+
+        # Link historical rows by project and category name.
+        # Do not modify the saved role or daily_wage.
+        connection.execute(text("""
+            UPDATE report_workers AS rw
+            SET labor_category_id = plc.id
+            FROM reports AS r,
+                 project_labor_categories AS plc
+            WHERE rw.report_id = r.id
+              AND plc.project_id = r.project_id
+              AND LOWER(TRIM(plc.name)) = LOWER(TRIM(rw.role))
+              AND rw.labor_category_id IS NULL
+        """))
+
+        connection.execute(
+            text("""
+                INSERT INTO app_migrations (name)
+                VALUES (:name)
+            """),
+            {"name": migration_name},
+        )
+
+    print("Project-specific labor category migration completed.")
 
 def migrate_boq_item_no_to_text():
     """Store tender BOQ codes as text, preserving values such as 1.0."""
@@ -383,6 +462,7 @@ async def lifespan(_: FastAPI):
 
     # Add missing columns to existing tables.
     ensure_columns()
+    migrate_project_labor_categories()
     migrate_boq_item_no_to_text()
     # migrate_boq_bills() remains disabled: tender BOQ items are not grouped into Bills.
     print("Database startup and migration checks completed.")

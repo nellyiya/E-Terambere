@@ -1,4 +1,4 @@
-﻿from datetime import date, datetime
+from datetime import date, datetime
 from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, LargeBinary, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .db import Base
@@ -235,6 +235,11 @@ class ReportWorker(Base):
     __tablename__ = "report_workers"
     id: Mapped[int] = mapped_column(primary_key=True)
     report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), index=True)
+    labor_category_id: Mapped[int | None] = mapped_column(
+        ForeignKey("project_labor_categories.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     role: Mapped[str] = mapped_column(String(100))
     headcount: Mapped[int]
     daily_wage: Mapped[int] = mapped_column(BigInteger)
@@ -392,3 +397,22 @@ class WorkerCategory(Base):
         nullable=True
     )
 
+
+class ProjectLaborCategory(Base):
+    __tablename__ = "project_labor_categories"
+    __table_args__ = (UniqueConstraint("project_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    daily_wage: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime,
+        onupdate=func.now(),
+        nullable=True,
+    )

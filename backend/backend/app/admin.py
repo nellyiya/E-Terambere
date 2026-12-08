@@ -12,7 +12,7 @@ from .auth import admin_only
 from .db import get_db
 from .costing import APPROVED, CATEGORIES, cost_events, period_args, require_approved_report, totals_by_project
 from .security import hash_password, now, password_problems, verify_password
-from .models import AdminSettings, AdminUser, BoqBill, BoqItem, BoqSection, BoqSubsection, BoqVerifiedProgress, CostEntry, Project, ProjectSupervisor, Report, ReportActivity, ReportEquipment, ReportEvent, ReportMaterial, ReportPhoto, ReportWork, ReportWorkVerification, ReportWorker, Site, Supervisor, WorkerCategory
+from .models import AdminSettings, AdminUser, BoqBill, BoqItem, BoqSection, BoqSubsection, BoqVerifiedProgress, CostEntry, Project, ProjectSupervisor, Report, ReportActivity, ReportEquipment, ReportEvent, ReportMaterial, ReportPhoto, ReportWork, ReportWorkVerification, ReportWorker, Site, Supervisor, WorkerCategory, ProjectRate, ProjectLaborCategory
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin_only)])
 Status = Literal["Planning", "Active", "On Hold", "Completed"]
@@ -249,6 +249,7 @@ def create_project(body: ProjectIn, db: Session = Depends(get_db)):
     p.code = next_project_code(db)
     db.flush()
     sync_supervisors(db, p, body.supervisor_ids)
+    seed_project_labor_categories(db, p)
     db.commit()
     return project_out(find_project(db, p.code), stats(db, [p.id])[p.id])
 
@@ -1165,8 +1166,12 @@ def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn,
     existing_workers = db.scalars(
         select(ReportWorker).where(ReportWorker.report_id == rep.id)
     ).all()
-    previous_rates = {
-        row.role.strip().casefold(): row.daily_wage
+    previous_workers = {
+        row.role.strip().casefold(): {
+            "role": row.role,
+            "daily_wage": row.daily_wage,
+            "labor_category_id": row.labor_category_id,
+        }
         for row in existing_workers
     }
 
@@ -1196,7 +1201,10 @@ def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn,
         ))
     for m in body.materials: db.add(ReportMaterial(report_id=rep.id, kind=m.kind, name=m.name.strip(), quantity=m.quantity, unit=m.unit.strip()))
     active_categories = db.scalars(
-        select(WorkerCategory).where(WorkerCategory.is_active.is_(True))
+        select(ProjectLaborCategory).where(
+            ProjectLaborCategory.project_id == p.id,
+            ProjectLaborCategory.is_active.is_(True),
+        )
     ).all()
     categories_by_name = {
         category.name.strip().casefold(): category
@@ -1213,27 +1221,30 @@ def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn,
             raise HTTPException(400, f"Duplicate worker category: {role}.")
         seen_roles.add(role_key)
 
-        if role_key in previous_rates:
-            saved_role = next(
-                row.role for row in existing_workers
-                if row.role.strip().casefold() == role_key
-            )
-            official_rate = previous_rates[role_key]
+        previous = previous_workers.get(role_key)
+
+        if previous:
+            # Keep the historical role, wage, and category reference on report edits.
+            saved_role = previous["role"]
+            official_rate = previous["daily_wage"]
+            category_id = previous["labor_category_id"]
         else:
             category = categories_by_name.get(role_key)
             if not category:
                 raise HTTPException(
                     400,
-                    f"'{role}' is not an active worker category. Refresh the category list.",
+                    f"'{role}' is not an active category for this project. Refresh the category list.",
                 )
             saved_role = category.name
             official_rate = category.daily_wage
+            category_id = category.id
 
         db.add(ReportWorker(
             report_id=rep.id,
             role=saved_role,
             headcount=w.headcount,
             daily_wage=official_rate,
+            labor_category_id=category_id,
         ))
     existing_work = db.scalars(
         select(ReportWork).where(ReportWork.report_id == rep.id)
@@ -1679,36 +1690,112 @@ class WorkerCategoryIn(BaseModel):
     is_active: bool = True
 
 
-def worker_category_row(category: WorkerCategory):
+
+def sync_project_labor_rates(db: Session, project: Project):
+    """Initialize missing project labor rates without overwriting customized rates."""
+    categories = db.scalars(select(WorkerCategory)).all()
+    existing = {
+        row.key: row
+        for row in db.scalars(
+            select(ProjectRate).where(
+                ProjectRate.project_id == project.id,
+                ProjectRate.kind == "labour",
+            )
+        ).all()
+    }
+
+    for category in categories:
+        key = f"worker-category:{category.id}"
+        row = existing.get(key)
+        if row is None:
+            db.add(ProjectRate(
+                project_id=project.id,
+                kind="labour",
+                key=key,
+                label=category.name,
+                unit="day",
+                rate=category.daily_wage,
+            ))
+        else:
+            row.label = category.name
+            row.unit = "day"
+
+def seed_project_labor_categories(db: Session, project: Project):
+    """Copy global defaults into a new project without sharing category records."""
+    templates = db.scalars(
+        select(WorkerCategory).order_by(WorkerCategory.name)
+    ).all()
+
+    for template in templates:
+        db.add(ProjectLaborCategory(
+            project_id=project.id,
+            name=template.name,
+            daily_wage=template.daily_wage,
+            is_active=template.is_active,
+        ))
+
+
+def project_labor_category_row(category: ProjectLaborCategory, is_used: bool = False):
     return {
         "id": category.id,
         "name": category.name,
         "daily_wage": category.daily_wage,
         "is_active": category.is_active,
+        "is_used": is_used,
     }
 
 
-@router.get("/wage-categories")
-def list_wage_categories(db: Session = Depends(get_db)):
+class ProjectLaborCategoryIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    daily_wage: int = Field(gt=0, le=10**7)
+    is_active: bool = True
+
+
+def project_category_used(db: Session, category_id: int) -> bool:
+    return db.scalar(
+        select(ReportWorker.id)
+        .where(ReportWorker.labor_category_id == category_id)
+        .limit(1)
+    ) is not None
+
+
+@router.get("/projects/{code}/labor-rates")
+def list_project_labor_rates(code: str, db: Session = Depends(get_db)):
+    project = find_project(db, code)
     categories = db.scalars(
-        select(WorkerCategory).order_by(WorkerCategory.name)
+        select(ProjectLaborCategory)
+        .where(ProjectLaborCategory.project_id == project.id)
+        .order_by(ProjectLaborCategory.name)
     ).all()
-    return [worker_category_row(category) for category in categories]
+
+    return [
+        project_labor_category_row(category, project_category_used(db, category.id))
+        for category in categories
+    ]
 
 
-@router.post("/wage-categories", status_code=201)
-def create_wage_category(body: WorkerCategoryIn, db: Session = Depends(get_db)):
+@router.post("/projects/{code}/labor-rates", status_code=201)
+def create_project_labor_category(
+    code: str,
+    body: ProjectLaborCategoryIn,
+    db: Session = Depends(get_db),
+):
+    project = find_project(db, code)
     name = body.name.strip()
     if not name:
         raise HTTPException(400, "Category name cannot be blank.")
 
     duplicate = db.scalar(
-        select(WorkerCategory).where(func.lower(WorkerCategory.name) == name.lower())
+        select(ProjectLaborCategory).where(
+            ProjectLaborCategory.project_id == project.id,
+            func.lower(func.trim(ProjectLaborCategory.name)) == name.casefold(),
+        )
     )
     if duplicate:
-        raise HTTPException(409, "A category with this name already exists.")
+        raise HTTPException(409, "A category with this name already exists in this project.")
 
-    category = WorkerCategory(
+    category = ProjectLaborCategory(
+        project_id=project.id,
         name=name,
         daily_wage=body.daily_wage,
         is_active=body.is_active,
@@ -1716,38 +1803,72 @@ def create_wage_category(body: WorkerCategoryIn, db: Session = Depends(get_db)):
     db.add(category)
     db.commit()
     db.refresh(category)
-    return worker_category_row(category)
+    return project_labor_category_row(category)
 
 
-@router.put("/wage-categories/{category_id}")
-def update_wage_category(
+@router.put("/projects/{code}/labor-rates/{category_id}")
+def update_project_labor_category(
+    code: str,
     category_id: int,
-    body: WorkerCategoryIn,
+    body: ProjectLaborCategoryIn,
     db: Session = Depends(get_db),
 ):
-    category = db.get(WorkerCategory, category_id)
+    project = find_project(db, code)
+    category = db.scalar(
+        select(ProjectLaborCategory).where(
+            ProjectLaborCategory.id == category_id,
+            ProjectLaborCategory.project_id == project.id,
+        )
+    )
     if not category:
-        raise HTTPException(404, "Wage category not found.")
+        raise HTTPException(404, "Labor category not found in this project.")
 
     name = body.name.strip()
     if not name:
         raise HTTPException(400, "Category name cannot be blank.")
 
     duplicate = db.scalar(
-        select(WorkerCategory).where(
-            func.lower(WorkerCategory.name) == name.lower(),
-            WorkerCategory.id != category_id,
+        select(ProjectLaborCategory).where(
+            ProjectLaborCategory.project_id == project.id,
+            func.lower(func.trim(ProjectLaborCategory.name)) == name.casefold(),
+            ProjectLaborCategory.id != category_id,
         )
     )
     if duplicate:
-        raise HTTPException(409, "A category with this name already exists.")
+        raise HTTPException(409, "A category with this name already exists in this project.")
 
     category.name = name
     category.daily_wage = body.daily_wage
     category.is_active = body.is_active
     db.commit()
     db.refresh(category)
-    return worker_category_row(category)
+    return project_labor_category_row(category, project_category_used(db, category.id))
+
+
+@router.delete("/projects/{code}/labor-rates/{category_id}", status_code=204)
+def delete_project_labor_category(
+    code: str,
+    category_id: int,
+    db: Session = Depends(get_db),
+):
+    project = find_project(db, code)
+    category = db.scalar(
+        select(ProjectLaborCategory).where(
+            ProjectLaborCategory.id == category_id,
+            ProjectLaborCategory.project_id == project.id,
+        )
+    )
+    if not category:
+        raise HTTPException(404, "Labor category not found in this project.")
+
+    if project_category_used(db, category.id):
+        raise HTTPException(
+            409,
+            "This category has been used in reports. Deactivate it instead.",
+        )
+
+    db.delete(category)
+    db.commit()
 
 
 @router.get("/suggestions")  # names used in earlier reports, so the form can suggest instead of retyping
@@ -1836,6 +1957,8 @@ def put_settings(body: SettingsIn, db: Session = Depends(get_db), admin: AdminUs
     r.notify_flagged, r.notify_new_report, r.notify_weekly = body.notify_flagged, body.notify_new_report, body.notify_weekly
     db.commit()
     return settings_out(r, admin.email)
+
+
 
 
 

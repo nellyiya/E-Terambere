@@ -1,23 +1,39 @@
 import { api } from '../lib/api'
 
-export interface WageCategory {
+export interface ProjectLaborCategory {
   id: number
   name: string
   daily_wage: number
   is_active: boolean
+  is_used: boolean
 }
 
-export interface WageCategoryInput {
+export interface ProjectLaborCategoryInput {
   name: string
   daily_wage: number
   is_active: boolean
 }
 
-export const getWageCategories = async (): Promise<WageCategory[]> =>
-  (await api.get('/wage-categories')).data
+export const getProjectLaborCategories = async (
+  code: string,
+): Promise<ProjectLaborCategory[]> =>
+  (await api.get(`/projects/${code}/labor-rates`)).data
 
-export const createWageCategory = async (data: WageCategoryInput) =>
-  (await api.post('/wage-categories', data)).data as WageCategory
+export const createProjectLaborCategory = async (
+  code: string,
+  data: ProjectLaborCategoryInput,
+) =>
+  (await api.post(`/projects/${code}/labor-rates`, data)).data as ProjectLaborCategory
 
-export const updateWageCategory = async (id: number, data: WageCategoryInput) =>
-  (await api.put(`/wage-categories/${id}`, data)).data as WageCategory
+export const updateProjectLaborCategory = async (
+  code: string,
+  categoryId: number,
+  data: ProjectLaborCategoryInput,
+) =>
+  (await api.put(`/projects/${code}/labor-rates/${categoryId}`, data)).data as ProjectLaborCategory
+
+export const deleteProjectLaborCategory = async (
+  code: string,
+  categoryId: number,
+) =>
+  api.delete(`/projects/${code}/labor-rates/${categoryId}`)

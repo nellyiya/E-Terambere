@@ -53,7 +53,7 @@ from .models import (
     ReportWorker,
     Site,
     Supervisor,
-    WorkerCategory,
+    ProjectLaborCategory,
 )
 from .security import (
     hash_password,
@@ -481,15 +481,31 @@ def _proj_status(s: str | None) -> str:
 
 @router.get("/wage-categories")
 def supervisor_wage_categories(
+    project: str,
     sup: Supervisor = Depends(get_current_supervisor),
     db: Session = Depends(get_db),
 ):
-    """Return active official worker categories and daily rates."""
+    """Return active labor categories for the selected assigned project."""
+    p = db.scalar(
+        select(Project)
+        .join(ProjectSupervisor, ProjectSupervisor.project_id == Project.id)
+        .where(
+            Project.code == project,
+            ProjectSupervisor.supervisor_id == sup.id,
+        )
+    )
+    if not p:
+        raise HTTPException(403, "This project is not assigned to you.")
+
     categories = db.scalars(
-        select(WorkerCategory)
-        .where(WorkerCategory.is_active.is_(True))
-        .order_by(WorkerCategory.name)
+        select(ProjectLaborCategory)
+        .where(
+            ProjectLaborCategory.project_id == p.id,
+            ProjectLaborCategory.is_active.is_(True),
+        )
+        .order_by(ProjectLaborCategory.name)
     ).all()
+
     return [
         {
             "id": category.id,
@@ -645,17 +661,24 @@ def save_supervisor_report_lines(db: Session, rep: Report, body: SupervisorRepor
                 ))
 
     if body.workers:
-        # Preserve saved rates for categories already present in this report.
+        # Capture saved values before replacing rows, preserving historical snapshots.
         existing_workers = db.scalars(
             select(ReportWorker).where(ReportWorker.report_id == rep.id)
         ).all()
-        previous_rates = {
-            row.role.strip().casefold(): row.daily_wage
+        previous_workers = {
+            row.role.strip().casefold(): {
+                "role": row.role,
+                "daily_wage": row.daily_wage,
+                "labor_category_id": row.labor_category_id,
+            }
             for row in existing_workers
         }
 
         active_categories = db.scalars(
-            select(WorkerCategory).where(WorkerCategory.is_active.is_(True))
+            select(ProjectLaborCategory).where(
+                ProjectLaborCategory.project_id == rep.project_id,
+                ProjectLaborCategory.is_active.is_(True),
+            )
         ).all()
         categories_by_name = {
             category.name.strip().casefold(): category
@@ -673,22 +696,23 @@ def save_supervisor_report_lines(db: Session, rep: Report, body: SupervisorRepor
                 raise HTTPException(400, f"Duplicate worker category: {w.role.strip()}.")
             seen_roles.add(role_key)
 
-            if role_key in previous_rates:
-                # Historical snapshot: do not change it when Admin updates the rate.
-                saved_role = next(
-                    row.role for row in existing_workers
-                    if row.role.strip().casefold() == role_key
-                )
-                official_rate = previous_rates[role_key]
+            previous = previous_workers.get(role_key)
+
+            if previous:
+                # Keep the original role, wage, and category reference on report edits.
+                saved_role = previous["role"]
+                official_rate = previous["daily_wage"]
+                category_id = previous["labor_category_id"]
             else:
                 category = categories_by_name.get(role_key)
                 if not category:
                     raise HTTPException(
                         400,
-                        f"'{w.role.strip()}' is not an active worker category. Refresh the category list.",
+                        f"'{w.role.strip()}' is not an active worker category for this project. Refresh the category list.",
                     )
                 saved_role = category.name
                 official_rate = category.daily_wage
+                category_id = category.id
 
             prepared_workers.append(
                 ReportWorker(
@@ -696,6 +720,7 @@ def save_supervisor_report_lines(db: Session, rep: Report, body: SupervisorRepor
                     role=saved_role,
                     headcount=w.count,
                     daily_wage=official_rate,
+                    labor_category_id=category_id,
                 )
             )
 
@@ -987,3 +1012,5 @@ def serve_report_photo(name: str, db: Session = Depends(get_db)):
     if ph is not None and ph.data:
         return Response(content=bytes(ph.data), media_type=ph.content_type or "image/jpeg", headers=headers)
     raise HTTPException(404, "Photo not found.")
+
+
