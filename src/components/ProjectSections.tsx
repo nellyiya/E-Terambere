@@ -265,7 +265,7 @@ export function ProjectLabour({ id }: { id: string }) {
         totalsRow={[...dateTotals, <span key="pd">{num(totalPd)}</span>, <span key="amt">{money(totalAmt)}</span>]}
         emptyMsg="No casual labour in approved reports for this period."
       />
-      <p className="mt-2 text-xs text-slate-500">Cells show headcount per day. Hover a cell to see the wage rate. Person-days and cost are accumulated totals for the period.</p>
+      <p className="mt-2 text-xs text-slate-500">Cells show headcount per day. Hover a cell to see the labor rate. Person-days and cost are accumulated totals for the period.</p>
     </Frame>
   )
 }

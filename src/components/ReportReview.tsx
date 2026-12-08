@@ -253,7 +253,7 @@ function ReportView({ code, onClose, onAction }: { code: string; onClose: () => 
                 <td className={`${td} tnum ${!tool && Number(e.fuelBalance) < 0 ? 'font-semibold text-red-600' : ''}`}>{tool ? 'â€“' : `${num(e.fuelBalance)} L`}</td></tr> })}</tbody>
             <tfoot><tr className={foot}><td className={td}>Total</td><td className={`${td} tnum`}>{num(machineHrs)} h</td><td className={td} /><td className={`${td} tnum`}>{num(sum(eq.map(e => e.fuelReceived)))} L</td><td className={`${td} tnum`}>{num(sum(eq.map(e => e.fuelUsed)))} L</td><td className={td} /></tr></tfoot></table></Scroll>}</Sec>
 
-          <Sec t="Casual workers" aside={d.workers.length ? `${headcount} people` : undefined}>{d.workers.length === 0 ? <None /> : <Scroll><table className="w-full min-w-[26rem] text-sm"><thead><tr><th className={th}>Category</th><th className={th}>People</th><th className={th}>Wage per day</th><th className={th}>Line total</th></tr></thead>
+          <Sec t="Casual workers" aside={d.workers.length ? `${headcount} people` : undefined}>{d.workers.length === 0 ? <None /> : <Scroll><table className="w-full min-w-[26rem] text-sm"><thead><tr><th className={th}>Category</th><th className={th}>People</th><th className={th}>Labor rate per day</th><th className={th}>Line total</th></tr></thead>
             <tbody>{d.workers.map((w, i) => <tr key={i} className={row}><td className={td}>{w.role}</td><td className={`${td} tnum`}>{w.headcount}</td><td className={`${td} tnum`}>{num(w.dailyWage)} RWF</td><td className={`${td} tnum font-medium`}>{num(w.headcount * w.dailyWage)} RWF</td></tr>)}</tbody>
             <tfoot><tr className={foot}><td className={td}>Total</td><td className={`${td} tnum`}>{headcount}</td><td className={td} /><td className={`${td} tnum`}>{num(labour)} RWF</td></tr></tfoot></table></Scroll>}</Sec>
 
@@ -314,7 +314,7 @@ async function downloadReport(code: string) {
       <h2>Equipment used</h2>${tbl(['Equipment', 'Hours', 'Saved rate', 'Fuel received', 'Fuel used', 'Balance'], (d.equipment ?? []).map((e: { name: string; hours: number; rateSnapshot?: number | null; rateSource?: string | null; fuelReceived: number; fuelUsed: number; fuelBalance: number }) => [e.name, `${num(e.hours)} h`, rateLabel(e.rateSnapshot, e.rateSource, 'hr'), `${num(e.fuelReceived)} L`, `${num(e.fuelUsed)} L`, `${num(e.fuelBalance)} L`]))}
       <h2>Materials received</h2>${tbl(['Material', 'Quantity', 'Saved rate'], mats('received'))}
       <h2>Materials used</h2>${tbl(['Material', 'Quantity', 'Cost treatment'], mats('used'))}
-      <h2>Casual workers</h2>${tbl(['Category', 'People', 'Wage per day', 'Line total'], (d.workers ?? []).map((x: { role: string; headcount: number; dailyWage: number }) => [x.role, x.headcount, `${num(x.dailyWage)} RWF`, `${num(x.headcount * x.dailyWage)} RWF`]))}
+      <h2>Casual workers</h2>${tbl(['Category', 'People', 'Labor rate per day', 'Line total'], (d.workers ?? []).map((x: { role: string; headcount: number; dailyWage: number }) => [x.role, x.headcount, `${num(x.dailyWage)} RWF`, `${num(x.headcount * x.dailyWage)} RWF`]))}
       <h2>Challenges</h2><p>${d.challenge?.trim() ? esc(d.challenge).replace(/\n/g, '<br>') : '<span class="none">None recorded</span>'}</p>
       <h2>Comments</h2><p>${d.notes?.trim() ? esc(d.notes).replace(/\n/g, '<br>') : '<span class="none">None recorded</span>'}</p></body></html>`
     w.document.open(); w.document.write(html); w.document.close(); w.focus(); setTimeout(() => w.print(), 400)

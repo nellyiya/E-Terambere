@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BadgeDollarSign, Plus, Pencil, X } from 'lucide-react'
+import { Wallet, Plus, Pencil, X } from 'lucide-react'
 import { errMsg } from '../lib/api'
 import {
   createWageCategory,
@@ -13,7 +13,7 @@ import {
 const input = 'mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/20'
 const money = (value: number) => `${value.toLocaleString('en-US')} RWF`
 
-export default function Wages() {
+export default function Labor() {
   const qc = useQueryClient()
   const { data = [], isLoading, error, refetch } = useQuery({
     queryKey: ['wage-categories'],
@@ -83,7 +83,7 @@ export default function Wages() {
     }
     const wage = Number(form.daily_wage)
     if (!Number.isSafeInteger(wage) || wage <= 0 || wage > 10_000_000) {
-      setFormError('Enter a valid daily wage greater than zero.')
+      setFormError('Enter a valid daily labor rate greater than zero.')
       return
     }
     save.mutate()
@@ -97,11 +97,11 @@ export default function Wages() {
         <div>
           <div className="flex items-center gap-3">
             <span className="grid h-11 w-11 place-items-center rounded-xl bg-brand/10 text-brand">
-              <BadgeDollarSign size={22} />
+              <Wallet size={22} />
             </span>
             <div>
-              <h1 className="text-2xl font-semibold tracking-tight">Wages</h1>
-              <p className="text-sm text-slate-500">Manage official daily wages for casual-worker categories.</p>
+              <h1 className="text-2xl font-semibold tracking-tight">Labor</h1>
+              <p className="text-sm text-slate-500">Manage official daily labor rates for casual-worker categories.</p>
             </div>
           </div>
         </div>
@@ -124,7 +124,7 @@ export default function Wages() {
       {isFormOpen && (
         <form onSubmit={submit} className="rounded-2xl border border-slate-200 bg-white p-6">
           <div className="mb-5 flex items-center justify-between">
-            <h2 className="font-semibold">{editing ? 'Edit wage category' : 'Add wage category'}</h2>
+            <h2 className="font-semibold">{editing ? 'Edit labor category' : 'Add labor category'}</h2>
             <button type="button" onClick={() => { setEditing(null); setIsFormOpen(false); setForm({ name: '', daily_wage: '', is_active: true }); setFormError('') }} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100" aria-label="Close form">
               <X size={19} />
             </button>
@@ -133,7 +133,7 @@ export default function Wages() {
             <label className="block text-sm">Category name
               <input className={input} value={form.name} onChange={e => setForm(v => ({ ...v, name: e.target.value }))} placeholder="e.g. Helpers" maxLength={100} />
             </label>
-            <label className="block text-sm">Daily wage (RWF)
+            <label className="block text-sm">Daily labor rate (RWF)
               <input className={input} type="number" min="1" max="10000000" step="1" value={form.daily_wage} onChange={e => setForm(v => ({ ...v, daily_wage: e.target.value }))} placeholder="e.g. 3000" />
             </label>
           </div>
@@ -151,7 +151,7 @@ export default function Wages() {
 
       {error ? (
         <div className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">
-          Could not load wage categories. {errMsg(error)} <button onClick={() => refetch()} className="underline">Try again</button>
+          Could not load labor categories. {errMsg(error)} <button onClick={() => refetch()} className="underline">Try again</button>
         </div>
       ) : (
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
@@ -160,14 +160,14 @@ export default function Wages() {
             <p className="mt-1 text-sm text-slate-500">Rates are recorded per person, per working day.</p>
           </div>
           {isLoading ? (
-            <p className="p-6 text-sm text-slate-500">Loading wage categories...</p>
+            <p className="p-6 text-sm text-slate-500">Loading labor categories...</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                   <tr>
                     <th className="px-5 py-3 font-medium">Category</th>
-                    <th className="px-5 py-3 font-medium">Daily wage</th>
+                    <th className="px-5 py-3 font-medium">Daily labor rate</th>
                     <th className="px-5 py-3 font-medium">Status</th>
                     <th className="px-5 py-3 text-right font-medium">Actions</th>
                   </tr>
@@ -200,7 +200,7 @@ export default function Wages() {
                       </td>
                     </tr>
                   ))}
-                  {data.length === 0 && <tr><td colSpan={4} className="px-5 py-8 text-center text-slate-500">No wage categories yet.</td></tr>}
+                  {data.length === 0 && <tr><td colSpan={4} className="px-5 py-8 text-center text-slate-500">No labor categories yet.</td></tr>}
                 </tbody>
               </table>
             </div>

@@ -263,8 +263,8 @@ function Form({
 
   const sites = fd?.projects.find(p => p.id === v.project)?.sites ?? []
 
-  // Active categories come from Admin Wages. Existing report roles are
-  // retained with their saved wage snapshot, even if now inactive.
+  // Active categories come from Admin Labor. Existing report roles are
+  // retained with their saved labor-rate snapshot, even if now inactive.
   const workerOptions = [
     ...wageCategories
       .filter(c => c.is_active)
@@ -320,7 +320,7 @@ function Form({
     !Number.isInteger(num(w.wage)) ||
     num(w.wage) < 0
   )) {
-    e.wk = 'Each worker line needs a role, whole number of people and wage.'
+    e.wk = 'Each worker line needs a role, whole number of people and labor rate.'
   }
 
   const labor = wk.reduce(
@@ -909,7 +909,7 @@ function Form({
 
           <Section
             title="Casual Workers" icon={Users}
-            subtitle="Daily headcount and wage costs"
+            subtitle="Daily headcount and labor costs"
             add="Add workers"
             onAdd={() => setWk([...wk, { role: '', count: '', wage: '' }])}
           >
@@ -959,7 +959,7 @@ function Form({
                       />
                     </Field>
 
-                    <Field label="Official daily wage (RWF)">
+                    <Field label="Official daily labor rate (RWF)">
                       <div className={`${cls} min-h-[42px] bg-slate-100 font-semibold text-slate-700`}>
                         {w.wage ? rwf(num(w.wage)) : 'Select a category'}
                       </div>
@@ -967,7 +967,7 @@ function Form({
                   </div>
                   {wagesError && (
                     <p className="mt-2 text-xs text-red-600">
-                      Could not load official wage categories. {errMsg(wagesError)}
+                      Could not load official labor categories. {errMsg(wagesError)}
                     </p>
                   )}
 
