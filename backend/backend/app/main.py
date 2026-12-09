@@ -1,4 +1,5 @@
-﻿import os
+
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -61,6 +62,9 @@ NEW_COLUMNS = {
         ("notes", "TEXT"),
         ("number", "INTEGER"),
     ],
+    "material_register": [
+        ("rate", "NUMERIC NOT NULL DEFAULT 0"),
+    ],
     "boq_sections": [
         ("number", "VARCHAR(30) NOT NULL DEFAULT ''"),
     ],
@@ -104,7 +108,7 @@ NEW_COLUMNS = {
         ("rate_source", "VARCHAR(24)"),
         ("equipment_register_id", "INTEGER REFERENCES equipment_register(id) ON DELETE SET NULL"),
     ],
-      "report_materials": [
+    "report_materials": [
         ("rate_snapshot", "BIGINT"),
         ("rate_source", "VARCHAR(24)"),
         ("material_register_id", "INTEGER REFERENCES material_register(id) ON DELETE SET NULL"),
@@ -117,7 +121,6 @@ NEW_COLUMNS = {
         ("rate", "BIGINT"),
     ],
 }
-
 
 
 def migrate_subcontractor_columns():
@@ -197,7 +200,6 @@ def ensure_columns():
             )
 
 
-
 def migrate_project_labor_categories():
     """
     Create project-specific labor categories for existing projects
@@ -271,6 +273,7 @@ def migrate_project_labor_categories():
 
     print("Project-specific labor category migration completed.")
 
+
 def migrate_boq_item_no_to_text():
     """Store tender BOQ codes as text, preserving values such as 1.0."""
     if engine.dialect.name != "postgresql":
@@ -280,19 +283,30 @@ def migrate_boq_item_no_to_text():
     if "boq_items" not in inspector.get_table_names():
         return
 
-    columns = {column["name"]: column for column in inspector.get_columns("boq_items")}
+    columns = {
+        column["name"]: column
+        for column in inspector.get_columns("boq_items")
+    }
     item_no = columns.get("item_no")
+
     if item_no is None:
-        raise RuntimeError("Database migration failed: boq_items.item_no is missing.")
+        raise RuntimeError(
+            "Database migration failed: boq_items.item_no is missing."
+        )
 
     type_name = type(item_no["type"]).__name__.lower()
+
     if type_name not in {"varchar", "string", "text"}:
         with engine.begin() as connection:
             connection.execute(text(
                 "ALTER TABLE boq_items ALTER COLUMN item_no "
                 "TYPE VARCHAR(50) USING item_no::text"
             ))
-        print("Database migration: converted boq_items.item_no to VARCHAR(50).")
+
+        print(
+            "Database migration: converted "
+            "boq_items.item_no to VARCHAR(50)."
+        )
 
 
 def migrate_boq_bills():
@@ -412,6 +426,7 @@ def migrate_boq_bills():
                     """),
                     {"project_id": project_id},
                 )
+
                 bill_id = connection.execute(
                     text("""
                         SELECT id FROM boq_bills
@@ -457,6 +472,8 @@ def migrate_boq_bills():
             )
 
     print("BOQ bill migration completed.")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     # Create any missing tables without deleting existing tables or records.
@@ -466,7 +483,9 @@ async def lifespan(_: FastAPI):
     ensure_columns()
     migrate_project_labor_categories()
     migrate_boq_item_no_to_text()
-    # migrate_boq_bills() remains disabled: tender BOQ items are not grouped into Bills.
+
+    # migrate_boq_bills() remains disabled:
+    # tender BOQ items are not grouped into Bills.
     print("Database startup and migration checks completed.")
 
     yield
@@ -528,5 +547,3 @@ app.mount(
 @app.get("/health")
 def health():
     return {"ok": True}
-
-

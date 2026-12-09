@@ -378,12 +378,15 @@ export interface MaterialRegister {
   balance: number
   used: number
   closing_stock: number
+  rate: string
+  amount: string
 }
 
 export interface MaterialRegisterInput {
   description: string
   unit: string
   opening_stock: number
+  rate: string
 }
 
 export const getEquipmentRegister = async (code: string) =>

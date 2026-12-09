@@ -281,6 +281,11 @@ class MaterialRegister(Base):
     unit: Mapped[str] = mapped_column(String(20))
     opening_stock: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
 
+    # Admin-entered rate per unit. No fixed decimal scale.
+    rate: Mapped[Decimal] = mapped_column(
+        Numeric(), nullable=False, default=Decimal("0")
+    )
+
 
 class ReportEquipment(Base):
     __tablename__ = "report_equipment"

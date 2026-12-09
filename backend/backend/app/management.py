@@ -1,4 +1,3 @@
-
 """Project Management: the five-category table, the detail behind each category, review actions on daily reports,
 manually managed Subcontractors, the rates Admin records, and the progress timeline.
 Everything report-based counts APPROVED reports only. Nothing here changes what a supervisor submitted."""
@@ -798,6 +797,7 @@ class MaterialRegisterIn(BaseModel):
     description: str = Field(min_length=1, max_length=160)
     unit: str = Field(min_length=1, max_length=20)
     opening_stock: float = Field(ge=0)
+    rate: Decimal = Field(ge=Decimal("0"))
 
 
 def equipment_register_out(row: EquipmentRegister) -> dict:
@@ -837,6 +837,14 @@ def material_register_out(
         )
     ) or 0
 
+    # Calculate the usage amount using Decimal to preserve precision.
+    # This amount is a Materials-register display value:
+    # approved used quantity multiplied by the Admin-entered register rate.
+    used_decimal = Decimal(str(used))
+    rate_decimal = Decimal(str(row.rate or Decimal("0")))
+    amount = used_decimal * rate_decimal
+
+    # Keep the existing stock calculations unchanged.
     opening = float(row.opening_stock)
     stock_in = float(stock_in)
     used = float(used)
@@ -854,6 +862,8 @@ def material_register_out(
         "balance": balance,
         "used": used,
         "closing_stock": closing,
+        "rate": str(rate_decimal),
+        "amount": str(amount),
     }
 
 
@@ -1020,6 +1030,7 @@ def add_material_register(
         description=description,
         unit=unit,
         opening_stock=body.opening_stock,
+        rate=body.rate,
     )
 
     db.add(row)
@@ -1062,6 +1073,7 @@ def edit_material_register(
 
     row.description, row.unit = description, unit
     row.opening_stock = body.opening_stock
+    row.rate = body.rate
 
     db.commit()
     db.refresh(row)
@@ -1162,7 +1174,6 @@ def remove_rate(
 
     db.delete(row)
     db.commit()
-
 
 
 # ---------------------------------------------------------------- project contract items
@@ -1292,6 +1303,7 @@ def remove_contract_item(
 
     db.delete(item)
     db.commit()
+
 
 # ---------------------------------------------------------------- subcontractors (added and managed by Admin only)
 
