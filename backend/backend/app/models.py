@@ -1,11 +1,28 @@
-﻿from datetime import date, datetime
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, LargeBinary, Numeric, String, Text, UniqueConstraint, func
+﻿
+from datetime import date, datetime
+from decimal import Decimal
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    LargeBinary,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from .db import Base
 
 
 class Supervisor(Base):
     __tablename__ = "supervisors"
+
     id: Mapped[int] = mapped_column(primary_key=True)
     code: Mapped[str] = mapped_column(String(20), unique=True, index=True, default="TMP")
     name: Mapped[str] = mapped_column(String(120))
@@ -19,20 +36,28 @@ class Supervisor(Base):
 class ProjectSupervisor(Base):
     __tablename__ = "project_supervisors"
     __table_args__ = (UniqueConstraint("project_id", "supervisor_id"),)
+
     id: Mapped[int] = mapped_column(primary_key=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
-    supervisor_id: Mapped[int] = mapped_column(ForeignKey("supervisors.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    supervisor_id: Mapped[int] = mapped_column(
+        ForeignKey("supervisors.id", ondelete="CASCADE"), index=True
+    )
 
 
 class Project(Base):
     __tablename__ = "projects"
+
     id: Mapped[int] = mapped_column(primary_key=True)
     code: Mapped[str] = mapped_column(String(20), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(120))
     district: Mapped[str] = mapped_column(String(60))
     status: Mapped[str] = mapped_column(String(20), default="Planning")
     contract_value: Mapped[int] = mapped_column(BigInteger)
-    supervisor_id: Mapped[int | None] = mapped_column(ForeignKey("supervisors.id"), nullable=True)
+    supervisor_id: Mapped[int | None] = mapped_column(
+        ForeignKey("supervisors.id"), nullable=True
+    )
     project_type: Mapped[str | None] = mapped_column(String(80), nullable=True)
     client: Mapped[str | None] = mapped_column(String(160), nullable=True)
     consultant: Mapped[str | None] = mapped_column(String(160), nullable=True)
@@ -41,33 +66,44 @@ class Project(Base):
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
-    supervisor: Mapped[Supervisor | None] = relationship(foreign_keys=[supervisor_id])
+    supervisor: Mapped[Supervisor | None] = relationship(
+        foreign_keys=[supervisor_id]
+    )
     supervisors: Mapped[list["Supervisor"]] = relationship(
         secondary="project_supervisors",
-        order_by="Supervisor.name"
+        order_by="Supervisor.name",
     )
     sites: Mapped[list["Site"]] = relationship(
         cascade="all, delete-orphan",
-        order_by="Site.id"
+        order_by="Site.id",
     )
     boq_items: Mapped[list["BoqItem"]] = relationship(
         cascade="all, delete-orphan",
-        order_by="BoqItem.item_no"
+        order_by="BoqItem.item_no",
     )
     boq_bills: Mapped[list["BoqBill"]] = relationship(
         cascade="all, delete-orphan",
-        order_by="BoqBill.sort_order"
+        order_by="BoqBill.sort_order",
     )
-    costs: Mapped[list["CostEntry"]] = relationship(cascade="all, delete-orphan")
-    subcontractors: Mapped[list["Subcontractor"]] = relationship(cascade="all, delete-orphan")
-    rates: Mapped[list["ProjectRate"]] = relationship(cascade="all, delete-orphan")
+    costs: Mapped[list["CostEntry"]] = relationship(
+        cascade="all, delete-orphan"
+    )
+    subcontractors: Mapped[list["Subcontractor"]] = relationship(
+        cascade="all, delete-orphan"
+    )
+    rates: Mapped[list["ProjectRate"]] = relationship(
+        cascade="all, delete-orphan"
+    )
 
 
 class Site(Base):
     __tablename__ = "sites"
     __table_args__ = (UniqueConstraint("project_id", "name"),)
+
     id: Mapped[int] = mapped_column(primary_key=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
     name: Mapped[str] = mapped_column(String(60))
 
 
@@ -78,7 +114,7 @@ class BoqBill(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"),
-        index=True
+        index=True,
     )
     bill_number: Mapped[int]
     name: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -86,7 +122,7 @@ class BoqBill(Base):
 
     items: Mapped[list["BoqItem"]] = relationship(
         back_populates="bill",
-        order_by="BoqItem.bill_order"
+        order_by="BoqItem.bill_order",
     )
 
 
@@ -97,29 +133,27 @@ class BoqItem(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"),
-        index=True
+        index=True,
     )
 
-    # Existing section/subsection relationships are preserved.
     section_id: Mapped[int | None] = mapped_column(
         ForeignKey("boq_sections.id", ondelete="SET NULL"),
         nullable=True,
-        index=True
+        index=True,
     )
     subsection_id: Mapped[int | None] = mapped_column(
         ForeignKey("boq_subsections.id", ondelete="SET NULL"),
         nullable=True,
-        index=True
+        index=True,
     )
 
-    # Original tender item code. This must never be automatically renumbered.
+    # Original tender item code. Never automatically renumber.
     item_no: Mapped[str] = mapped_column(String(50))
 
-    # New bill grouping and position.
     bill_id: Mapped[int | None] = mapped_column(
         ForeignKey("boq_bills.id", ondelete="SET NULL"),
         nullable=True,
-        index=True
+        index=True,
     )
     bill_order: Mapped[int | None] = mapped_column(nullable=True)
 
@@ -128,16 +162,21 @@ class BoqItem(Base):
     description: Mapped[str] = mapped_column(Text)
     unit: Mapped[str] = mapped_column(String(20))
     rate: Mapped[float] = mapped_column(Numeric(18, 5))
-    quantity: Mapped[float | None] = mapped_column(Numeric(14, 2), nullable=True)
+    quantity: Mapped[float | None] = mapped_column(
+        Numeric(14, 2), nullable=True
+    )
 
 
 class Report(Base):
     __tablename__ = "reports"
+
     id: Mapped[int] = mapped_column(primary_key=True)
     code: Mapped[str] = mapped_column(String(20), unique=True, index=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"))
-    supervisor_id: Mapped[int | None] = mapped_column(ForeignKey("supervisors.id"), nullable=True)
+    supervisor_id: Mapped[int | None] = mapped_column(
+        ForeignKey("supervisors.id"), nullable=True
+    )
     report_date: Mapped[date] = mapped_column(Date, index=True)
     activity: Mapped[str] = mapped_column(String(120))
     status: Mapped[str] = mapped_column(String(20), default="Pending")
@@ -154,9 +193,14 @@ class Report(Base):
 class ReportWork(Base):
     __tablename__ = "report_work"
     __table_args__ = (UniqueConstraint("report_id", "boq_item_id"),)
+
     id: Mapped[int] = mapped_column(primary_key=True)
-    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), index=True)
-    boq_item_id: Mapped[int] = mapped_column(ForeignKey("boq_items.id", ondelete="CASCADE"), index=True)
+    report_id: Mapped[int] = mapped_column(
+        ForeignKey("reports.id", ondelete="CASCADE"), index=True
+    )
+    boq_item_id: Mapped[int] = mapped_column(
+        ForeignKey("boq_items.id", ondelete="CASCADE"), index=True
+    )
     quantity: Mapped[float] = mapped_column(Numeric(14, 2))
 
 
@@ -166,7 +210,7 @@ class ReportWorkVerification(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     report_work_id: Mapped[int] = mapped_column(
         ForeignKey("report_work.id", ondelete="RESTRICT"),
-        index=True
+        index=True,
     )
     verified_quantity: Mapped[float] = mapped_column(Numeric(14, 2))
     verification_date: Mapped[date] = mapped_column(Date, index=True)
@@ -177,10 +221,15 @@ class ReportWorkVerification(Base):
 
 class CostEntry(Base):
     __tablename__ = "cost_entries"
+
     id: Mapped[int] = mapped_column(primary_key=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
     site_id: Mapped[int | None] = mapped_column(ForeignKey("sites.id"), nullable=True)
-    report_id: Mapped[int | None] = mapped_column(ForeignKey("reports.id"), nullable=True)
+    report_id: Mapped[int | None] = mapped_column(
+        ForeignKey("reports.id"), nullable=True
+    )
     category: Mapped[str] = mapped_column(String(20), index=True)
     description: Mapped[str] = mapped_column(Text)
     amount: Mapped[float] = mapped_column(Numeric(18, 2))
@@ -194,8 +243,11 @@ class CostEntry(Base):
 
 class ReportActivity(Base):
     __tablename__ = "report_activities"
+
     id: Mapped[int] = mapped_column(primary_key=True)
-    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), index=True)
+    report_id: Mapped[int] = mapped_column(
+        ForeignKey("reports.id", ondelete="CASCADE"), index=True
+    )
     description: Mapped[str] = mapped_column(String(500))
     quantity: Mapped[str | None] = mapped_column(String(100), nullable=True)
     location: Mapped[str | None] = mapped_column(String(200), nullable=True)
@@ -203,9 +255,7 @@ class ReportActivity(Base):
 
 class EquipmentRegister(Base):
     __tablename__ = "equipment_register"
-    __table_args__ = (
-        UniqueConstraint("project_id", "name", "plate_no"),
-    )
+    __table_args__ = (UniqueConstraint("project_id", "name", "plate_no"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(
@@ -220,9 +270,8 @@ class EquipmentRegister(Base):
 
 class MaterialRegister(Base):
     __tablename__ = "material_register"
-    __table_args__ = (
-        UniqueConstraint("project_id", "description", "unit"),
-    )
+
+    __table_args__ = (UniqueConstraint("project_id", "description", "unit"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(
@@ -232,11 +281,19 @@ class MaterialRegister(Base):
     unit: Mapped[str] = mapped_column(String(20))
     opening_stock: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
 
+
 class ReportEquipment(Base):
     __tablename__ = "report_equipment"
+
     id: Mapped[int] = mapped_column(primary_key=True)
-    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), index=True)
-    equipment_register_id: Mapped[int | None] = mapped_column(ForeignKey("equipment_register.id", ondelete="SET NULL"), nullable=True, index=True)
+    report_id: Mapped[int] = mapped_column(
+        ForeignKey("reports.id", ondelete="CASCADE"), index=True
+    )
+    equipment_register_id: Mapped[int | None] = mapped_column(
+        ForeignKey("equipment_register.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     name: Mapped[str] = mapped_column(String(120))
     details: Mapped[str | None] = mapped_column(String(200), nullable=True)
     hours: Mapped[float] = mapped_column(Numeric(6, 2), default=0)
@@ -246,16 +303,25 @@ class ReportEquipment(Base):
     kind: Mapped[str | None] = mapped_column(String(10), nullable=True)
     trips_sand: Mapped[int | None] = mapped_column(nullable=True)
     trips_stones: Mapped[int | None] = mapped_column(nullable=True)
-    fuel_opening: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
+    fuel_opening: Mapped[float | None] = mapped_column(
+        Numeric(10, 2), nullable=True
+    )
     rate_snapshot: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     rate_source: Mapped[str | None] = mapped_column(String(24), nullable=True)
 
 
 class ReportMaterial(Base):
     __tablename__ = "report_materials"
+
     id: Mapped[int] = mapped_column(primary_key=True)
-    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), index=True)
-    material_register_id: Mapped[int | None] = mapped_column(ForeignKey("material_register.id", ondelete="SET NULL"), nullable=True, index=True)
+    report_id: Mapped[int] = mapped_column(
+        ForeignKey("reports.id", ondelete="CASCADE"), index=True
+    )
+    material_register_id: Mapped[int | None] = mapped_column(
+        ForeignKey("material_register.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     kind: Mapped[str] = mapped_column(String(10))
     name: Mapped[str] = mapped_column(String(100))
     quantity: Mapped[float] = mapped_column(Numeric(14, 2))
@@ -266,8 +332,11 @@ class ReportMaterial(Base):
 
 class ReportWorker(Base):
     __tablename__ = "report_workers"
+
     id: Mapped[int] = mapped_column(primary_key=True)
-    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), index=True)
+    report_id: Mapped[int] = mapped_column(
+        ForeignKey("reports.id", ondelete="CASCADE"), index=True
+    )
     labor_category_id: Mapped[int | None] = mapped_column(
         ForeignKey("project_labor_categories.id", ondelete="SET NULL"),
         nullable=True,
@@ -280,6 +349,7 @@ class ReportWorker(Base):
 
 class AdminSettings(Base):
     __tablename__ = "admin_settings"
+
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(120), default="Admin")
     email: Mapped[str] = mapped_column(String(160), default="")
@@ -291,6 +361,7 @@ class AdminSettings(Base):
 
 class AdminUser(Base):
     __tablename__ = "admin_users"
+
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(300))
@@ -302,6 +373,7 @@ class AdminUser(Base):
 
 class LoginAttempt(Base):
     __tablename__ = "login_attempts"
+
     email: Mapped[str] = mapped_column(String(254), primary_key=True)
     failures: Mapped[int] = mapped_column(default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -309,8 +381,11 @@ class LoginAttempt(Base):
 
 class ReportEvent(Base):
     __tablename__ = "report_events"
+
     id: Mapped[int] = mapped_column(primary_key=True)
-    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), index=True)
+    report_id: Mapped[int] = mapped_column(
+        ForeignKey("reports.id", ondelete="CASCADE"), index=True
+    )
     action: Mapped[str] = mapped_column(String(20))
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     by: Mapped[str | None] = mapped_column(String(254), nullable=True)
@@ -319,9 +394,12 @@ class ReportEvent(Base):
 
 class Subcontractor(Base):
     __tablename__ = "subcontractors"
+
     id: Mapped[int] = mapped_column(primary_key=True)
     number: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
     name: Mapped[str] = mapped_column(String(160))
     scope: Mapped[str] = mapped_column(String(300))
     unit: Mapped[str | None] = mapped_column(String(20), nullable=True)
@@ -331,16 +409,24 @@ class Subcontractor(Base):
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="Active")
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     costs: Mapped[list["SubcontractorCost"]] = relationship(
         cascade="all, delete-orphan",
-        order_by="SubcontractorCost.cost_date"
+        order_by="SubcontractorCost.cost_date",
+    )
+    items: Mapped[list["SubcontractorItem"]] = relationship(
+        cascade="all, delete-orphan",
+        order_by="SubcontractorItem.id",
     )
 
 
 class SubcontractorCost(Base):
     __tablename__ = "subcontractor_costs"
+
     id: Mapped[int] = mapped_column(primary_key=True)
-    subcontractor_id: Mapped[int] = mapped_column(ForeignKey("subcontractors.id", ondelete="CASCADE"), index=True)
+    subcontractor_id: Mapped[int] = mapped_column(
+        ForeignKey("subcontractors.id", ondelete="CASCADE"), index=True
+    )
     cost_date: Mapped[date] = mapped_column(Date, index=True)
     description: Mapped[str] = mapped_column(Text)
     quantity: Mapped[float | None] = mapped_column(Numeric(14, 2), nullable=True)
@@ -350,11 +436,45 @@ class SubcontractorCost(Base):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class SubcontractorItem(Base):
+    __tablename__ = "subcontractor_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    subcontractor_id: Mapped[int] = mapped_column(
+        ForeignKey("subcontractors.id", ondelete="CASCADE"), index=True
+    )
+    description: Mapped[str] = mapped_column(String(300), nullable=False)
+    unit: Mapped[str] = mapped_column(String(20), nullable=False)
+    quantity: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
+    rate: Mapped[float] = mapped_column(Numeric(18, 5), nullable=False)
+    amount: Mapped[float] = mapped_column(Numeric(18, 2), nullable=False)
+
+
+class ProjectContractItem(Base):
+    __tablename__ = "project_contract_items"
+    __table_args__ = (UniqueConstraint("project_id", "item_no"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        index=True,
+    )
+    item_no: Mapped[str] = mapped_column(String(50), nullable=False)
+    description: Mapped[str] = mapped_column(String(300), nullable=False)
+    unit: Mapped[str] = mapped_column(String(20), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(38, 10), nullable=False)
+    rate: Mapped[Decimal] = mapped_column(Numeric(38, 10), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(78, 20), nullable=False)
+
+
 class ProjectRate(Base):
     __tablename__ = "project_rates"
     __table_args__ = (UniqueConstraint("project_id", "kind", "key"),)
+
     id: Mapped[int] = mapped_column(primary_key=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
     kind: Mapped[str] = mapped_column(String(12))
     key: Mapped[str] = mapped_column(String(160))
     label: Mapped[str] = mapped_column(String(160))
@@ -364,8 +484,11 @@ class ProjectRate(Base):
 
 class ReportPhoto(Base):
     __tablename__ = "report_photos"
+
     id: Mapped[int] = mapped_column(primary_key=True)
-    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), index=True)
+    report_id: Mapped[int] = mapped_column(
+        ForeignKey("reports.id", ondelete="CASCADE"), index=True
+    )
     path: Mapped[str] = mapped_column(String(300))
     caption: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -378,7 +501,9 @@ class BoqSection(Base):
     __table_args__ = (UniqueConstraint("project_id", "sort_order"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
     number: Mapped[str] = mapped_column(String(30), default="")
     name: Mapped[str] = mapped_column(String(160))
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -386,7 +511,7 @@ class BoqSection(Base):
 
     subsections: Mapped[list["BoqSubsection"]] = relationship(
         cascade="all, delete-orphan",
-        order_by="BoqSubsection.sort_order"
+        order_by="BoqSubsection.sort_order",
     )
 
 
@@ -395,7 +520,9 @@ class BoqSubsection(Base):
     __table_args__ = (UniqueConstraint("section_id", "sort_order"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    section_id: Mapped[int] = mapped_column(ForeignKey("boq_sections.id", ondelete="CASCADE"), index=True)
+    section_id: Mapped[int] = mapped_column(
+        ForeignKey("boq_sections.id", ondelete="CASCADE"), index=True
+    )
     number: Mapped[str] = mapped_column(String(30), default="")
     name: Mapped[str] = mapped_column(String(160))
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -406,7 +533,9 @@ class BoqVerifiedProgress(Base):
     __tablename__ = "boq_verified_progress"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    boq_item_id: Mapped[int] = mapped_column(ForeignKey("boq_items.id", ondelete="CASCADE"), index=True)
+    boq_item_id: Mapped[int] = mapped_column(
+        ForeignKey("boq_items.id", ondelete="CASCADE"), index=True
+    )
     verified_quantity: Mapped[float] = mapped_column(Numeric(14, 2))
     verification_date: Mapped[date] = mapped_column(Date, index=True)
     verified_by: Mapped[str] = mapped_column(String(160))
@@ -427,7 +556,7 @@ class WorkerCategory(Base):
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime,
         onupdate=func.now(),
-        nullable=True
+        nullable=True,
     )
 
 
@@ -449,4 +578,3 @@ class ProjectLaborCategory(Base):
         onupdate=func.now(),
         nullable=True,
     )
-
