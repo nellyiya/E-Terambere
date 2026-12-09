@@ -58,7 +58,7 @@ class BoqIn(BaseModel):
     description: str = Field(min_length=2)
     unit: str = Field(min_length=1, max_length=20)
     rate: Decimal = Field(gt=0, le=10**10)
-    quantity: float | None = Field(default=None, ge=0, le=10**9)
+    quantity: Decimal | None = Field(default=None, ge=0, le=10**9)
     section_id: int | None = None
     subsection_id: int | None = None
 
@@ -77,7 +77,7 @@ class CombinedBoqItemIn(BaseModel):
     item_no: str = Field(min_length=1, max_length=50)
     description: str = Field(min_length=2)
     unit: str = Field(min_length=1, max_length=20)
-    quantity: float = Field(ge=0, le=10**9)
+    quantity: Decimal = Field(ge=0, le=10**9)
     rate: Decimal = Field(gt=0, le=10**10)
 
 
@@ -98,13 +98,13 @@ class CombinedBoqIn(BaseModel):
 
 
 class BoqVerifyIn(BaseModel):
-    verified_quantity: float = Field(gt=0, le=10**9)
+    verified_quantity: Decimal = Field(gt=0, le=10**9)
     verification_date: date = Field(default_factory=date.today)
     notes: str | None = Field(default=None, max_length=2000)
 
 
 class ReportWorkVerifyIn(BaseModel):
-    verified_quantity: float = Field(gt=0, le=10**9)
+    verified_quantity: Decimal = Field(gt=0, le=10**9)
     verification_date: date = Field(default_factory=date.today)
     notes: str | None = Field(default=None, max_length=2000)
 
@@ -342,28 +342,34 @@ def boq_item_no_locked(db: Session, bid: int) -> bool:
 def boq_out(
     db: Session,
     item: BoqItem,
-    done: float = 0,
+    done: Decimal = Decimal("0"),
     reports: int = 0,
-    verified_done: float = 0,
+    verified_done: Decimal = Decimal("0"),
 ) -> dict:
     section = db.get(BoqSection, item.section_id) if item.section_id else None
     subsection = db.get(BoqSubsection, item.subsection_id) if item.subsection_id else None
+
+    rate = Decimal(str(item.rate))
+    done = Decimal(str(done or 0))
+    verified_done = Decimal(str(verified_done or 0))
+    quantity = Decimal(str(item.quantity)) if item.quantity is not None else None
+
     return dict(
         id=item.id,
         item_no_locked=boq_item_no_locked(db, item.id),
         item_no=str(item.item_no),
         description=item.description,
         unit=item.unit,
-        rate=item.rate,
-        quantity=float(item.quantity) if item.quantity is not None else None,
+        rate=str(rate),
+        quantity=str(quantity) if quantity is not None else None,
         section_id=item.section_id,
         subsection_id=item.subsection_id,
         section_name=section.name if section else None,
         subsection_name=subsection.name if subsection else None,
-        quantity_done=float(done),
-        amount_done=round(done * float(item.rate), 2),
-        verified_quantity=float(verified_done),
-        verified_amount=round(float(verified_done) * float(item.rate), 2),
+        quantity_done=str(done),
+        amount_done=str(done * rate),
+        verified_quantity=str(verified_done),
+        verified_amount=str(verified_done * rate),
         reports=reports,
     )
 
@@ -374,10 +380,10 @@ def boq_report_totals(db: Session, bid: int):
         .join(Report, Report.id == ReportWork.report_id)
         .where(ReportWork.boq_item_id == bid, Report.status == APPROVED)
     ).one()
-    return float(row[0] or 0), int(row[1] or 0)
+    return Decimal(str(row[0] or 0)), int(row[1] or 0)
 
 
-def boq_verified_total(db: Session, bid: int) -> float:
+def boq_verified_total(db: Session, bid: int) -> Decimal:
     manual_total = db.scalar(
         select(func.coalesce(func.sum(BoqVerifiedProgress.verified_quantity), 0))
         .where(BoqVerifiedProgress.boq_item_id == bid)
@@ -389,8 +395,7 @@ def boq_verified_total(db: Session, bid: int) -> float:
         .where(ReportWork.boq_item_id == bid)
     ) or 0
 
-    return float(manual_total) + float(report_total)
-
+    return Decimal(str(manual_total)) + Decimal(str(report_total))
 # ---------- BOQ sections and subsections
 
 @router.get("/projects/{code}/boq-sections")
@@ -807,12 +812,14 @@ def verify_boq_progress(
     current_verified = boq_verified_total(db, bid)
     new_total = current_verified + body.verified_quantity
 
-    if item.quantity is not None and new_total > float(item.quantity) + 0.000001:
-        remaining = max(0, float(item.quantity) - current_verified)
-        raise HTTPException(
-            422,
-            f"Verified quantity exceeds the contract quantity. Remaining quantity: {remaining:g} {item.unit}.",
-        )
+    if item.quantity is not None:
+        contract_quantity = Decimal(str(item.quantity))
+        if new_total > contract_quantity:
+            remaining = max(Decimal("0"), contract_quantity - current_verified)
+            raise HTTPException(
+                422,
+                f"Verified quantity exceeds the contract quantity. Remaining quantity: {remaining:g} {item.unit}.",
+            )
 
     record = BoqVerifiedProgress(
         boq_item_id=bid,
@@ -831,11 +838,11 @@ def verify_boq_progress(
     return {
         "id": record.id,
         "boq_item_id": bid,
-        "verified_quantity": float(record.verified_quantity),
+        "verified_quantity": str(record.verified_quantity),
         "verification_date": record.verification_date,
         "verified_by": record.verified_by,
         "notes": record.notes,
-        "total_verified_quantity": verified,
+        "total_verified_quantity": str(verified),
         "item": boq_out(db, item, done, reports, verified),
     }
 
@@ -864,10 +871,11 @@ def verify_report_work(
         select(func.coalesce(func.sum(ReportWorkVerification.verified_quantity), 0))
         .where(ReportWorkVerification.report_work_id == work.id)
     ) or 0
+    line_verified = Decimal(str(line_verified))
+    reported_quantity = Decimal(str(work.quantity))
+    line_remaining = max(Decimal("0"), reported_quantity - line_verified)
 
-    line_remaining = max(0, float(work.quantity) - float(line_verified))
-
-    if body.verified_quantity > line_remaining + 0.000001:
+    if body.verified_quantity > line_remaining:
         raise HTTPException(
             422,
             f"Verified quantity exceeds the remaining reported quantity. Remaining: {line_remaining:g}.",
@@ -877,12 +885,14 @@ def verify_report_work(
     current_boq_verified = boq_verified_total(db, item.id)
     new_boq_total = current_boq_verified + body.verified_quantity
 
-    if item.quantity is not None and new_boq_total > float(item.quantity) + 0.000001:
-        remaining = max(0, float(item.quantity) - current_boq_verified)
-        raise HTTPException(
-            422,
-            f"Verified quantity exceeds the BOQ contract quantity. Remaining: {remaining:g} {item.unit}.",
-        )
+    if item.quantity is not None:
+        contract_quantity = Decimal(str(item.quantity))
+        if new_boq_total > contract_quantity:
+            remaining = max(Decimal("0"), contract_quantity - current_boq_verified)
+            raise HTTPException(
+                422,
+                f"Verified quantity exceeds the BOQ contract quantity. Remaining: {remaining:g} {item.unit}.",
+            )
 
     record = ReportWorkVerification(
         report_work_id=work.id,
@@ -895,23 +905,23 @@ def verify_report_work(
     db.commit()
     db.refresh(record)
 
-    updated_line_total = float(line_verified) + body.verified_quantity
+    updated_line_total = line_verified + body.verified_quantity
+    updated_line_remaining = max(Decimal("0"), reported_quantity - updated_line_total)
 
     return {
         "id": record.id,
         "report": report.code,
         "report_work_id": work.id,
         "boq_item_id": item.id,
-        "verified_quantity": float(record.verified_quantity),
-        "line_verified_quantity": updated_line_total,
-        "line_reported_quantity": float(work.quantity),
-        "line_remaining_quantity": max(0, float(work.quantity) - updated_line_total),
-        "total_boq_verified_quantity": boq_verified_total(db, item.id),
+        "verified_quantity": str(record.verified_quantity),
+        "line_verified_quantity": str(updated_line_total),
+        "line_reported_quantity": str(reported_quantity),
+        "line_remaining_quantity": str(updated_line_remaining),
+        "total_boq_verified_quantity": str(boq_verified_total(db, item.id)),
         "verification_date": record.verification_date,
         "verified_by": record.verified_by,
         "notes": record.notes,
     }
-
 # ---------- supervisors
 class SupervisorIn(BaseModel):
     name: str
@@ -1362,8 +1372,14 @@ def report_detail(db: Session, r: Report, base: str = "") -> dict:
     work_details = []
     for work_id, boq_item_id, item_no, description, unit, rate, quantity in work:
         history = verification_by_work[work_id]
-        verified = sum(float(v.verified_quantity) for v in history)
-        reported = float(quantity)
+
+        reported = Decimal(str(quantity))
+        rate_decimal = Decimal(str(rate))
+        verified = sum(
+            (Decimal(str(v.verified_quantity)) for v in history),
+            Decimal("0"),
+        )
+        remaining = max(Decimal("0"), reported - verified)
 
         work_details.append(dict(
             id=work_id,
@@ -1371,15 +1387,15 @@ def report_detail(db: Session, r: Report, base: str = "") -> dict:
             item_no=item_no,
             description=description,
             unit=unit,
-            rate=float(rate),
-            quantity=reported,
-            amount=round(reported * float(rate), 2),
-            verified_quantity=verified,
-            remaining_quantity=max(0, reported - verified),
+            rate=str(rate_decimal),
+            quantity=str(reported),
+            amount=str(reported * rate_decimal),
+            verified_quantity=str(verified),
+            remaining_quantity=str(remaining),
             verification_history=[
                 dict(
                     id=v.id,
-                    verified_quantity=float(v.verified_quantity),
+                    verified_quantity=str(Decimal(str(v.verified_quantity))),
                     verification_date=v.verification_date,
                     verified_by=v.verified_by,
                     notes=v.notes,
@@ -1387,7 +1403,6 @@ def report_detail(db: Session, r: Report, base: str = "") -> dict:
                 for v in history
             ],
         ))
-
     costs = db.scalars(
         select(CostEntry).where(CostEntry.report_id == r.id).order_by(CostEntry.id)
     ).all()
@@ -1583,8 +1598,25 @@ def work_done(project: str | None = None, site: str | None = None, date_from: da
     total = db.scalar(select(func.count()).select_from(sub)) or 0
     amount = db.scalar(select(func.coalesce(func.sum(sub.c.amount), 0))) or 0
     rows = db.execute(base.order_by(Project.code, BoqItem.item_no).offset((page - 1) * size).limit(size)).all()
-    return {"items": [dict(project_id=r.project_id, project_name=r.project_name, item_no=r.item_no, description=r.description, unit=r.unit, quantity=float(r.quantity), rate=float(r.rate), amount=round(float(r.amount), 2)) for r in rows],
-            "total": total, "total_amount": round(float(amount), 2), "page": page, "size": size}
+    return {
+        "items": [
+            dict(
+                project_id=r.project_id,
+                project_name=r.project_name,
+                item_no=r.item_no,
+                description=r.description,
+                unit=r.unit,
+                quantity=str(r.quantity),
+                rate=str(r.rate),
+                amount=str(r.amount),
+            )
+            for r in rows
+        ],
+        "total": total,
+        "total_amount": str(amount),
+        "page": page,
+        "size": size,
+    }
 
 # ---------- finance
 def finance_of(p: Project, s: dict) -> dict:
@@ -1995,6 +2027,12 @@ def put_settings(body: SettingsIn, db: Session = Depends(get_db), admin: AdminUs
     r.notify_flagged, r.notify_new_report, r.notify_weekly = body.notify_flagged, body.notify_new_report, body.notify_weekly
     db.commit()
     return settings_out(r, admin.email)
+
+
+
+
+
+
 
 
 

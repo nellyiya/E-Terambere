@@ -2,6 +2,10 @@
 import { api } from '../lib/api'
 import type { Filters } from './reports'
 
+export type DecimalValue = string
+
+type RawDecimal = string | number
+
 export const boqKeys = [
   'boq',
   'boq-full',
@@ -15,6 +19,8 @@ export const boqKeys = [
   'project',
   'project-reports',
 ]
+
+const decimalString = (value: RawDecimal): DecimalValue => String(value)
 
 export interface BoqSubsection {
   id: number
@@ -39,16 +45,16 @@ export interface BoqItem {
   itemNoLocked: boolean
   description: string
   unit: string
-  rate: number
-  quantity: number | null
+  rate: DecimalValue
+  quantity: DecimalValue | null
   sectionId: number | null
   subsectionId: number | null
   sectionName: string | null
   subsectionName: string | null
-  quantityDone: number
-  amountDone: number
-  verifiedQuantity: number
-  verifiedAmount: number
+  quantityDone: DecimalValue
+  amountDone: DecimalValue
+  verifiedQuantity: DecimalValue
+  verifiedAmount: DecimalValue
   reports: number
 }
 
@@ -58,16 +64,16 @@ interface RawBoqItem {
   item_no_locked?: boolean
   description: string
   unit: string
-  rate: number
-  quantity: number | null
+  rate: RawDecimal
+  quantity: RawDecimal | null
   section_id: number | null
   subsection_id: number | null
   section_name: string | null
   subsection_name: string | null
-  quantity_done: number
-  amount_done: number
-  verified_quantity: number
-  verified_amount: number
+  quantity_done: RawDecimal
+  amount_done: RawDecimal
+  verified_quantity: RawDecimal
+  verified_amount: RawDecimal
   reports: number
 }
 
@@ -94,16 +100,16 @@ const mapBoqItem = (r: RawBoqItem): BoqItem => ({
   itemNoLocked: r.item_no_locked ?? false,
   description: r.description,
   unit: r.unit,
-  rate: r.rate,
-  quantity: r.quantity,
+  rate: decimalString(r.rate),
+  quantity: r.quantity === null ? null : decimalString(r.quantity),
   sectionId: r.section_id ?? null,
   subsectionId: r.subsection_id ?? null,
   sectionName: r.section_name ?? null,
   subsectionName: r.subsection_name ?? null,
-  quantityDone: r.quantity_done ?? 0,
-  amountDone: r.amount_done ?? 0,
-  verifiedQuantity: r.verified_quantity ?? 0,
-  verifiedAmount: r.verified_amount ?? 0,
+  quantityDone: decimalString(r.quantity_done ?? 0),
+  amountDone: decimalString(r.amount_done ?? 0),
+  verifiedQuantity: decimalString(r.verified_quantity ?? 0),
+  verifiedAmount: decimalString(r.verified_amount ?? 0),
   reports: r.reports ?? 0,
 })
 
@@ -115,13 +121,13 @@ export const listBoqSections = async (code: string): Promise<BoqSection[]> =>
   ((await api.get(`/projects/${code}/boq-sections`)).data as RawSection[])
     .map(section => ({
       id: section.id,
-      number: section.number ?? "",
+      number: section.number ?? '',
       name: section.name,
       description: section.description,
       sortOrder: section.sort_order,
       subsections: (section.subsections ?? []).map(sub => ({
         id: sub.id,
-        number: sub.number ?? "",
+        number: sub.number ?? '',
         name: sub.name,
         description: sub.description,
         sortOrder: sub.sort_order,
@@ -133,8 +139,8 @@ export interface BoqInput {
   item_no_locked?: boolean
   description: string
   unit: string
-  rate: number
-  quantity: number | null
+  rate: DecimalValue
+  quantity: DecimalValue | null
   section_id: number | null
   subsection_id: number | null
 }
@@ -175,8 +181,8 @@ export interface CompleteBoqItemInput {
   item_no: string
   description: string
   unit: string
-  quantity: number
-  rate: number
+  quantity: DecimalValue
+  rate: DecimalValue
 }
 
 export interface CompleteBoqSubsectionInput {
@@ -219,7 +225,7 @@ export const deleteBoqSubsection = async (subsectionId: number) => {
 export const verifyBoqProgress = async (
   itemId: number,
   data: {
-    verified_quantity: number
+    verified_quantity: DecimalValue
     verification_date: string
     notes: string | null
   },
@@ -231,9 +237,9 @@ export interface WorkRow {
   itemNo: string
   description: string
   unit: string
-  quantity: number
-  rate: number
-  amount: number
+  quantity: DecimalValue
+  rate: DecimalValue
+  amount: DecimalValue
 }
 
 export const getWorkDone = async (
@@ -259,9 +265,9 @@ export const getWorkDone = async (
       item_no: string
       description: string
       unit: string
-      quantity: number
-      rate: number
-      amount: number
+      quantity: RawDecimal
+      rate: RawDecimal
+      amount: RawDecimal
     }[]
   ).map(r => ({
     projectId: r.project_id,
@@ -269,15 +275,15 @@ export const getWorkDone = async (
     itemNo: String(r.item_no),
     description: r.description,
     unit: r.unit,
-    quantity: r.quantity,
-    rate: r.rate,
-    amount: r.amount,
+    quantity: decimalString(r.quantity),
+    rate: decimalString(r.rate),
+    amount: decimalString(r.amount),
   }))
 
   return {
     rows,
     total: data.total as number,
-    totalAmount: data.total_amount as number,
+    totalAmount: decimalString(data.total_amount as RawDecimal),
   }
 }
 
@@ -293,5 +299,3 @@ export const fetchAllWorkDone = async (f: Filters) => {
     }
   }
 }
-
-

@@ -1,8 +1,16 @@
-
+﻿
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, X, ShieldCheck, Trash2 } from 'lucide-react'
 import { errMsg } from '../lib/api'
+import {
+  decimalAdd,
+  decimalCompare,
+  decimalMaxZero,
+  decimalMultiply,
+  decimalSubtract,
+  formatDecimal,
+} from '../lib/decimal'
 import {
   boqKeys,
   createBoqItem,
@@ -24,10 +32,8 @@ import {
 
 const cls = 'mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm'
 
-const fmt = (n: number) =>
-  new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(n)
-const fmtMoney = (n: number) =>
-  new Intl.NumberFormat('en-US', { maximumFractionDigits: 5 }).format(n)
+const fmt = (n: string | number) => formatDecimal(n)
+const fmtMoney = (n: string | number) => formatDecimal(n)
 
 const hasTenderPrefix = (value: string, pattern: RegExp) => pattern.test(value.trim())
 
@@ -66,14 +72,10 @@ function BoqDialog({
   id,
   item,
   onClose,
-  onAddSection,
-  onAddSubsection,
 }: {
   id: string
   item?: BoqItem
   onClose: () => void
-  onAddSection: () => void
-  onAddSubsection: (section: BoqSection) => void
 }) {
   const qc = useQueryClient()
 
@@ -88,24 +90,17 @@ function BoqDialog({
   })
 
   const [touched, setTouched] = useState(false)
-  const sectionsQuery = useQuery({
-    queryKey: ['boq-sections', id],
-    queryFn: () => listBoqSections(id),
-  })
-  const sections = sectionsQuery.data ?? []
-  const selectedSection = sections.find(section => String(section.id) === v.sectionId)
-  const subsections = selectedSection?.subsections ?? []
 
-  const rate = Number(v.rate)
-  const quantity = v.quantity.trim() === '' ? null : Number(v.quantity)
+  const rateValid = /^\d+(?:\.\d+)?$/.test(v.rate.trim())
+  const quantityValid = /^\d+(?:\.\d+)?$/.test(v.quantity.trim())
+
+  const rate = v.rate.trim()
+  const quantity = v.quantity.trim() === '' ? null : v.quantity.trim()
 
   const err: Record<string, string> = {}
 
   if (!/^\d+(?:\.\d+)?$/.test(v.itemNo.trim())) {
     err.itemNo = 'Enter the existing tender item number, for example 301.'
-  }
-  if (v.sectionId && !sections.some(section => String(section.id) === v.sectionId)) {
-    err.sectionId = 'Select a valid section.'
   }
 
   if (v.description.trim().length < 2) {
@@ -118,20 +113,20 @@ function BoqDialog({
     err.unit = 'Select a valid unit.'
   }
 
-  if (!Number.isFinite(rate) || rate <= 0) {
+  if (!rateValid || decimalCompare(rate || '0', '0') <= 0) {
     err.rate = 'Enter a valid rate above 0.'
   }
 
-  if (quantity === null || !Number.isFinite(quantity) || quantity < 0) {
+  if (quantity === null || !quantityValid) {
     err.quantity = 'Enter a valid quantity.'
+  } else if (decimalCompare(quantity, '0') < 0) {
+    err.quantity = 'Quantity cannot be negative.'
   }
 
   const amount =
-    quantity !== null &&
-    Number.isFinite(quantity) &&
-    Number.isFinite(rate) &&
-    rate > 0
-      ? quantity * rate
+    quantity !== null && quantityValid && rateValid &&
+    decimalCompare(rate, '0') > 0
+      ? decimalMultiply(quantity, rate)
       : null
 
 
@@ -139,8 +134,8 @@ function BoqDialog({
     mutationFn: () => {
       const data: BoqInput = {
         item_no: v.itemNo.trim(),
-        section_id: v.sectionId ? Number(v.sectionId) : null,
-        subsection_id: v.subsectionId ? Number(v.subsectionId) : null,
+        section_id: item?.sectionId ?? null,
+        subsection_id: item?.subsectionId ?? null,
         description: v.description.trim(),
         unit: v.unit.trim(),
         rate,
@@ -222,57 +217,6 @@ function BoqDialog({
           </label>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label className="block text-sm">
-            Section (optional)
-            <select
-              value={v.sectionId}
-              onChange={e => setV({ ...v, sectionId: e.target.value, subsectionId: '' })}
-              className={`${cls} ${border('sectionId')}`}
-            >
-              <option value="">Unassigned (no section)</option>
-              {sections.map(section => (
-                <option key={section.id} value={section.id}>{section.name}</option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={onAddSection}
-              className="mt-2 flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs hover:bg-slate-50"
-            >
-              <Plus size={13} />
-              Add section
-            </button>
-            <ErrorText field="sectionId" />
-          </label>
-
-          <label className="block text-sm">
-            Subsection
-            <select
-              value={v.subsectionId}
-              onChange={e => setV({ ...v, subsectionId: e.target.value })}
-              disabled={!v.sectionId}
-              className={`${cls} ${border('subsectionId')}`}
-            >
-              <option value="">No subsection (optional)</option>
-              {subsections.map(sub => (
-                <option key={sub.id} value={sub.id}>{sub.name}</option>
-              ))}
-            </select>
-            <button
-              type="button"
-              disabled={!selectedSection}
-              onClick={() => selectedSection && onAddSubsection(selectedSection)}
-              className="mt-2 flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Plus size={13} />
-              Add subsection
-            </button>
-            {!subsections.length && v.sectionId && (
-              <p className="mt-1 text-xs text-slate-500">You can add a subsection later. This field is optional.</p>
-            )}
-          </label>
-        </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="block text-sm">
             Unit
@@ -314,7 +258,7 @@ function BoqDialog({
             <input
               type="number"
               min="0.01"
-              step="0.00001"
+              step="any"
               required
               value={v.rate}
               onChange={e => setV({ ...v, rate: e.target.value })}
@@ -326,7 +270,7 @@ function BoqDialog({
           <label className="block text-sm">
             Amount (RWF)
             <input
-              value={amount === null ? '' : fmt(amount)}
+              value={amount === null ? '' : fmtMoney(amount)}
               readOnly
               placeholder="Calculated automatically"
               className={`${cls} bg-slate-50 font-medium text-slate-700`}
@@ -561,19 +505,20 @@ function VerifyDialog({
 
   const [notes, setNotes] = useState('')
 
-  const amount = Number(quantity)
-  const totalVerified = item.verifiedQuantity + amount
+  const amountValid = /^\d+(?:\.\d+)?$/.test(quantity.trim())
+  const totalVerified = decimalAdd(item.verifiedQuantity, quantity || '0')
 
   const invalid =
-    !Number.isFinite(amount) ||
-    amount <= 0 ||
+    !amountValid ||
+    decimalCompare(quantity || '0', '0') <= 0 ||
     !verificationDate ||
-    (item.quantity != null && totalVerified > item.quantity)
+    (item.quantity != null &&
+      decimalCompare(totalVerified, item.quantity) > 0)
 
   const mutation = useMutation({
     mutationFn: () =>
       verifyBoqProgress(item.id, {
-        verified_quantity: amount,
+        verified_quantity: quantity,
         verification_date: verificationDate,
         notes: notes.trim() || null,
       }),
@@ -644,14 +589,15 @@ function VerifyDialog({
           <p className="text-xs text-slate-500">
             Contract quantity: {fmt(item.quantity)} {item.unit}.
             Remaining quantity available for verification:{' '}
-            {fmt(Math.max(0, item.quantity - item.verifiedQuantity))}{' '}
+            {fmt(decimalMaxZero(decimalSubtract(item.quantity, item.verifiedQuantity)))}{' '}
             {item.unit}.
           </p>
         )}
 
         {item.quantity != null &&
-          totalVerified > item.quantity &&
-          amount > 0 && (
+          decimalCompare(totalVerified, item.quantity) > 0 &&
+          amountValid &&
+          decimalCompare(quantity, '0') > 0 && (
             <p className="text-xs text-red-600">
               The total verified quantity cannot exceed the contract quantity.
             </p>
@@ -767,18 +713,23 @@ const itemsQuery = useQuery({
 
   const totalContract = items.reduce(
     (sum, item) =>
-      sum + (item.quantity != null ? (item.quantity ?? 0) * item.rate : 0),
-    0,
+      decimalAdd(
+        sum,
+        item.quantity != null
+          ? decimalMultiply(item.quantity, item.rate)
+          : '0',
+      ),
+    '0',
   )
 
   const totalReported = items.reduce(
-    (sum, item) => sum + item.amountDone,
-    0,
+    (sum, item) => decimalAdd(sum, item.amountDone),
+    '0',
   )
 
   const totalVerified = items.reduce(
-    (sum, item) => sum + item.verifiedAmount,
-    0,
+    (sum, item) => decimalAdd(sum, item.verifiedAmount),
+    '0',
   )
 
   const renderBoqItemRow = (item: BoqItem) => (
@@ -788,7 +739,7 @@ const itemsQuery = useQuery({
       <td className="px-3 py-3">{item.unit}</td>
       <td className="px-3 py-3 text-right">{item.quantity != null ? fmt(item.quantity) : '-'}</td>
       <td className="px-3 py-3 text-right">{fmtMoney(item.rate)}</td>
-      <td className="px-3 py-3 text-right font-medium">{fmtMoney((item.quantity ?? 0) * item.rate)}</td>
+      <td className="px-3 py-3 text-right font-medium">{fmtMoney(item.quantity != null ? decimalMultiply(item.quantity, item.rate) : '0')}</td>
       <td className="whitespace-nowrap px-3 py-3 text-right">
         <button onClick={() => setDlg({ kind: 'verify', item })} className="mr-3 text-xs font-medium text-emerald-700">Verify</button>
         <button onClick={() => setDlg({ kind: 'edit', item })} className="mr-3 text-xs text-brand">Edit</button>
@@ -931,7 +882,7 @@ const itemsQuery = useQuery({
                           <div className="flex flex-wrap items-center justify-between gap-3">
                             <div>
                               <span className="font-bold text-slate-800">
-                                {section.name}
+                                {section.number ? `${section.number}. ` : ""}{section.name}
                               </span>
                               {section.description && (
                                 <p className="mt-1 text-xs font-normal text-slate-600">
@@ -996,7 +947,7 @@ const itemsQuery = useQuery({
                           <td colSpan={7} className="px-3 py-2.5">
                             <div className="flex flex-wrap items-center justify-between gap-3">
                               <span className="font-semibold text-slate-700">
-                                {subsection.name}
+                                {subsection.number ? `${subsection.number}. ` : ""}{subsection.name}
                               </span>
 
                               <div className="flex items-center gap-2">
@@ -1110,8 +1061,6 @@ const itemsQuery = useQuery({
           id={id}
           item={dlg.kind === 'edit' ? dlg.item : undefined}
           onClose={() => setDlg(null)}
-          onAddSection={() => setStructureDlg({ kind: 'section' })}
-          onAddSubsection={section => setStructureDlg({ kind: 'subsection', section })}
         />
       )}
 
@@ -1251,3 +1200,6 @@ const itemsQuery = useQuery({
     </div>
   )
 }
+
+
+

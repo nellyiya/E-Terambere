@@ -161,9 +161,11 @@ class BoqItem(Base):
 
     description: Mapped[str] = mapped_column(Text)
     unit: Mapped[str] = mapped_column(String(20))
-    rate: Mapped[float] = mapped_column(Numeric(18, 5))
-    quantity: Mapped[float | None] = mapped_column(
-        Numeric(14, 2), nullable=True
+
+    # Unconstrained decimal precision for BOQ rates and quantities.
+    rate: Mapped[Decimal] = mapped_column(Numeric(), nullable=False)
+    quantity: Mapped[Decimal | None] = mapped_column(
+        Numeric(), nullable=True
     )
 
 
@@ -201,7 +203,9 @@ class ReportWork(Base):
     boq_item_id: Mapped[int] = mapped_column(
         ForeignKey("boq_items.id", ondelete="CASCADE"), index=True
     )
-    quantity: Mapped[float] = mapped_column(Numeric(14, 2))
+
+    # Supervisor-reported quantity: preserve decimal precision.
+    quantity: Mapped[Decimal] = mapped_column(Numeric(), nullable=False)
 
 
 class ReportWorkVerification(Base):
@@ -212,7 +216,10 @@ class ReportWorkVerification(Base):
         ForeignKey("report_work.id", ondelete="RESTRICT"),
         index=True,
     )
-    verified_quantity: Mapped[float] = mapped_column(Numeric(14, 2))
+
+    # Admin-verified quantity: preserve decimal precision.
+    verified_quantity: Mapped[Decimal] = mapped_column(Numeric(), nullable=False)
+
     verification_date: Mapped[date] = mapped_column(Date, index=True)
     verified_by: Mapped[str] = mapped_column(String(160))
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -541,7 +548,10 @@ class BoqVerifiedProgress(Base):
     boq_item_id: Mapped[int] = mapped_column(
         ForeignKey("boq_items.id", ondelete="CASCADE"), index=True
     )
-    verified_quantity: Mapped[float] = mapped_column(Numeric(14, 2))
+
+    # Admin-verified BOQ quantity: preserve decimal precision.
+    verified_quantity: Mapped[Decimal] = mapped_column(Numeric(), nullable=False)
+
     verification_date: Mapped[date] = mapped_column(Date, index=True)
     verified_by: Mapped[str] = mapped_column(String(160))
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)

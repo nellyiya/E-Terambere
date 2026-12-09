@@ -1,8 +1,9 @@
-import { useQuery } from '@tanstack/react-query'
+﻿import { useQuery } from '@tanstack/react-query'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { num } from './GroupTable'
 import { tip } from './ui'
 import { errMsg } from '../lib/api'
+import { formatDecimal } from '../lib/decimal'
 import { dmy } from '../lib/period'
 import { rwf } from '../services/costs'
 import { listBoqItems } from '../services/boqApi'
@@ -31,7 +32,7 @@ export default function ProjectProgress({ id }: { id: string }) {
   const boq = useQuery({ queryKey: ['boq-full', id], queryFn: () => listBoqItems(id) })
 
   if (q.error) return <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">{errMsg(q.error)} <button onClick={() => q.refetch()} className="underline">Try again</button></div>
-  if (q.isLoading || !q.data) return <p className="text-sm text-slate-500">Loading progress…</p>
+  if (q.isLoading || !q.data) return <p className="text-sm text-slate-500">Loading progressâ€¦</p>
 
   const d = q.data
   const t = d.timeline
@@ -41,12 +42,12 @@ export default function ProjectProgress({ id }: { id: string }) {
   return (
     <div className="space-y-8">
 
-      {/* ── Financial Progress ── */}
+      {/* â”€â”€ Financial Progress â”€â”€ */}
       <section className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="font-semibold">Financial Progress</h2>
-            <p className="mt-0.5 text-xs text-slate-500">(Total Recorded Costs ÷ Total Project Budget) × 100</p>
+            <p className="mt-0.5 text-xs text-slate-500">(Total Recorded Costs Ã· Total Project Budget) Ã— 100</p>
           </div>
           <span className={`text-3xl font-bold tnum ${fin.pct > 100 ? 'text-red-600' : 'text-brand'}`}>{fin.pct}%</span>
         </div>
@@ -60,7 +61,7 @@ export default function ProjectProgress({ id }: { id: string }) {
         {fin.pct > 80 && fin.pct <= 100 && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-700">Over 80% of the budget has been consumed.</p>}
       </section>
 
-      {/* ── Physical Progress ── */}
+      {/* â”€â”€ Physical Progress â”€â”€ */}
       <section className="space-y-4">
         <div>
           <h2 className="font-semibold">Physical Progress</h2>
@@ -108,7 +109,7 @@ export default function ProjectProgress({ id }: { id: string }) {
           </>}
       </section>
 
-      {/* ── Work by BOQ item ── */}
+      {/* â”€â”€ Work by BOQ item â”€â”€ */}
       {boq.data && boq.data.length > 0 && (
         <section className="space-y-3">
           <h2 className="font-semibold">Work completed by BOQ item</h2>
@@ -122,15 +123,15 @@ export default function ProjectProgress({ id }: { id: string }) {
                   <td className="px-4 py-3">{b.itemNo}</td>
                   <td className="px-4 py-3">{b.description}</td>
                   <td className="px-4 py-3">{b.unit}</td>
-                  <td className="px-4 py-3">{b.quantity != null ? num(b.quantity) : '–'}</td>
-                  <td className="px-4 py-3 tnum">{num(b.verifiedQuantity)}</td>
+                  <td className="px-4 py-3">{b.quantity != null ? formatDecimal(b.quantity) : 'â€“'}</td>
+                  <td className="px-4 py-3 tnum">{formatDecimal(b.verifiedQuantity)}</td>
                   <td className="px-4 py-3">
                     {b.quantity
                       ? <div className="flex items-center gap-2">
-                          <div className="h-2 w-24 rounded bg-slate-100"><div className="h-2 rounded bg-brand" style={{ width: `${Math.min(100, (b.verifiedQuantity / b.quantity) * 100)}%` }} /></div>
-                          {Math.min(100, Math.round((b.verifiedQuantity / b.quantity) * 100))}%
+                          <div className="h-2 w-24 rounded bg-slate-100"><div className="h-2 rounded bg-brand" style={{ width: `${Math.min(100, (Number(b.verifiedQuantity) / Number(b.quantity)) * 100)}%` }} /></div>
+                          {Math.min(100, Math.round((Number(b.verifiedQuantity) / Number(b.quantity)) * 100))}%
                         </div>
-                      : '–'}
+                      : 'â€“'}
                   </td>
                 </tr>
               ))}
@@ -141,3 +142,5 @@ export default function ProjectProgress({ id }: { id: string }) {
     </div>
   )
 }
+
+
