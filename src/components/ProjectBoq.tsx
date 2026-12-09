@@ -1,4 +1,4 @@
-﻿
+
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, X, ShieldCheck, Trash2 } from 'lucide-react'
@@ -610,7 +610,7 @@ function VerifyDialog({
           <p className="font-medium">{item.description}</p>
 
           <p className="mt-1 text-xs text-slate-500">
-            Item {item.itemNo} Ã‚Â· {item.unit}
+            Item {item.itemNo} - {item.unit}
           </p>
 
           <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
@@ -786,7 +786,7 @@ const itemsQuery = useQuery({
       <td className="px-3 py-3 font-medium text-slate-700">{item.itemNo}</td>
       <td className="px-3 py-3 font-medium">{item.description}</td>
       <td className="px-3 py-3">{item.unit}</td>
-      <td className="px-3 py-3 text-right">{item.quantity != null ? fmt(item.quantity) : 'Ã¢â‚¬â€'}</td>
+      <td className="px-3 py-3 text-right">{item.quantity != null ? fmt(item.quantity) : '-'}</td>
       <td className="px-3 py-3 text-right">{fmtMoney(item.rate)}</td>
       <td className="px-3 py-3 text-right font-medium">{fmtMoney((item.quantity ?? 0) * item.rate)}</td>
       <td className="whitespace-nowrap px-3 py-3 text-right">
@@ -1251,15 +1251,3 @@ const itemsQuery = useQuery({
     </div>
   )
 }
-
-
-
-
-
-
-
-
-
-
-
-

@@ -517,7 +517,7 @@ function Form({
                   <option value="">Select project...</option>
                   {fd?.projects.map(p => (
                     <option key={p.id} value={p.id}>
-                      {p.id} Â· {p.name}
+                      {p.id}  -  {p.name}
                     </option>
                   ))}
                 </select>
@@ -864,7 +864,7 @@ function Form({
 
             {wk.length > 0 && (
               <div className="rounded-2xl bg-brand/5 p-3.5 text-right text-sm font-semibold text-brand">
-                Total labor cost: {rwf(labor)} Â· Total people: {wk.reduce((a, w) => a + num(w.count), 0)}
+                Total labor cost: {rwf(labor)}  -  Total people: {wk.reduce((a, w) => a + num(w.count), 0)}
               </div>
             )}
 
