@@ -2,7 +2,10 @@
 import { api } from '../lib/api'
 import type { CostTotals } from '../lib/finance'
 
-export type ProjectFinance = { costs: CostTotals }
+export type ProjectFinance = {
+  costs: CostTotals
+  earned: number
+}
 
 const emptyCosts: CostTotals = {
   equipment: 0,
@@ -49,7 +52,12 @@ export async function getProjectFinance(
     }
   }
 
-  return { costs }
+  const earned = Number(data.earned ?? 0)
+
+  return {
+    costs,
+    earned: Number.isFinite(earned) ? earned : 0,
+  }
 }
 
 export const useProjectFinance = (projectId: string) =>
