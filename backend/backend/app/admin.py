@@ -12,7 +12,7 @@ from .auth import admin_only
 from .db import get_db
 from .costing import APPROVED, CATEGORIES, cost_events, period_args, require_approved_report, totals_by_project
 from .security import hash_password, now, password_problems, verify_password
-from .models import AdminSettings, AdminUser, BoqBill, BoqItem, BoqSection, BoqSubsection, BoqVerifiedProgress, CostEntry, Project, ProjectSupervisor, Report, ReportActivity, ReportEquipment, ReportEvent, ReportMaterial, ReportPhoto, ReportWork, ReportWorkVerification, ReportWorker, Site, Supervisor, WorkerCategory, ProjectRate, ProjectLaborCategory
+from .models import AdminSettings, AdminUser, BoqBill, BoqItem, BoqSection, BoqSubsection, BoqVerifiedProgress, CostEntry, Project, ProjectSupervisor, Report, ReportActivity, ReportEquipment, ReportEvent, ReportMaterial, ReportPhoto, ReportWork, ReportWorkVerification, ReportWorker, Site, Supervisor, WorkerCategory, ProjectRate, ProjectLaborCategory, EquipmentRegister, MaterialRegister
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin_only)])
 Status = Literal["Planning", "Active", "On Hold", "Completed"]
@@ -1094,17 +1094,19 @@ class ActivityLine(BaseModel):
 
 class EquipmentLine(BaseModel):
     kind: Literal["Machine", "Truck", "Tool"] = "Machine"
+    equipment_register_id: int | None = None
     name: str = Field(min_length=2, max_length=120)
     details: str | None = Field(default=None, max_length=200)
     hours: float = Field(default=0, ge=0, le=24)
     trips_sand: int = Field(default=0, ge=0, le=100000)
     trips_stones: int = Field(default=0, ge=0, le=100000)
+    fuel_opening: float = Field(default=0, ge=0, le=100000)
     fuel_received: float = Field(default=0, ge=0, le=100000)
     fuel_used: float = Field(default=0, ge=0, le=100000)
-    fuel_balance: float = Field(default=0, ge=0, le=100000)
 
 class MaterialLine(BaseModel):
     kind: Literal["received", "used"]
+    material_register_id: int | None = None
     name: str = Field(min_length=2, max_length=100)
     quantity: float = Field(ge=0, le=10**9)
     unit: str = Field(min_length=1, max_length=20)
@@ -1157,6 +1159,23 @@ def prepare_report(db: Session, body: ReportIn):
         raise HTTPException(422, "work: each bill of quantities item can be used only once per report.")
     if set(ids) - set(db.scalars(select(BoqItem.id).where(BoqItem.project_id == p.id, BoqItem.id.in_(ids)))):
         raise HTTPException(422, "work: an item does not belong to this project.")
+
+    equipment_ids = {e.equipment_register_id for e in body.equipment if e.equipment_register_id is not None}
+    valid_equipment = set(db.scalars(select(EquipmentRegister.id).where(
+        EquipmentRegister.project_id == p.id,
+        EquipmentRegister.id.in_(equipment_ids),
+    ))) if equipment_ids else set()
+    if equipment_ids - valid_equipment:
+        raise HTTPException(422, "equipment: selected equipment does not belong to this project.")
+
+    material_ids = {m.material_register_id for m in body.materials if m.material_register_id is not None}
+    valid_materials = set(db.scalars(select(MaterialRegister.id).where(
+        MaterialRegister.project_id == p.id,
+        MaterialRegister.id.in_(material_ids),
+    ))) if material_ids else set()
+    if material_ids - valid_materials:
+        raise HTTPException(422, "materials: selected material does not belong to this project.")
+
     return p, site
 
 def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn, preserve_work: bool = False):
@@ -1185,21 +1204,37 @@ def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn,
             location=(a.location or "").strip() or None,
         ))
     for e in body.equipment:
-        calculated_balance = e.fuel_received - e.fuel_used
+        register = db.get(EquipmentRegister, e.equipment_register_id) if e.equipment_register_id else None
+        saved_name = (
+            f"{register.name} / {register.plate_no}".strip(" /")
+            if register else e.name.strip()
+        )
+        calculated_balance = e.fuel_opening + e.fuel_received - e.fuel_used
 
         db.add(ReportEquipment(
             report_id=rep.id,
+            equipment_register_id=e.equipment_register_id,
             kind=e.kind,
-            name=e.name.strip(),
+            name=saved_name,
             details=(e.details or "").strip() or None,
             hours=e.hours,
             trips_sand=e.trips_sand,
             trips_stones=e.trips_stones,
+            fuel_opening=e.fuel_opening,
             fuel_received=e.fuel_received,
             fuel_used=e.fuel_used,
             fuel_balance=calculated_balance,
         ))
-    for m in body.materials: db.add(ReportMaterial(report_id=rep.id, kind=m.kind, name=m.name.strip(), quantity=m.quantity, unit=m.unit.strip()))
+    for m in body.materials:
+        register = db.get(MaterialRegister, m.material_register_id) if m.material_register_id else None
+        db.add(ReportMaterial(
+            report_id=rep.id,
+            material_register_id=m.material_register_id,
+            kind=m.kind,
+            name=register.description if register else m.name.strip(),
+            quantity=m.quantity,
+            unit=register.unit if register else m.unit.strip(),
+        ))
     active_categories = db.scalars(
         select(ProjectLaborCategory).where(
             ProjectLaborCategory.project_id == p.id,
@@ -1278,11 +1313,11 @@ def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn,
             db.delete(row)
 
 def fuel_warnings(db: Session, rep: Report, p: Project, body: ReportIn) -> list[str]:
-    """Warn when fuel used exceeds fuel received in the report."""
+    """Warn when opening fuel plus received fuel is insufficient for fuel used."""
     out = []
 
     for e in body.equipment:
-        calculated = e.fuel_received - e.fuel_used
+        calculated = e.fuel_opening + e.fuel_received - e.fuel_used
 
         if calculated < 0:
             out.append(
@@ -1382,14 +1417,17 @@ def report_detail(db: Session, r: Report, base: str = "") -> dict:
             )
         ],
         equipment=[
-            dict(name=e.name, details=e.details, hours=float(e.hours), fuel_received=float(e.fuel_received),
-                 fuel_used=float(e.fuel_used), fuel_balance=float(e.fuel_balance), kind=e.kind,
+            dict(name=e.name, details=e.details, hours=float(e.hours), fuel_opening=float(e.fuel_opening or 0),
+                 fuel_received=float(e.fuel_received), fuel_used=float(e.fuel_used),
+                 fuel_balance=float(e.fuel_balance), kind=e.kind,
+                 equipment_register_id=e.equipment_register_id,
                  trips_sand=e.trips_sand, trips_stones=e.trips_stones,
                  rate_snapshot=e.rate_snapshot, rate_source=e.rate_source)
             for e in db.scalars(select(ReportEquipment).where(ReportEquipment.report_id == r.id).order_by(ReportEquipment.id))
         ],
         materials=[
             dict(kind=m.kind, name=m.name, quantity=float(m.quantity), unit=m.unit,
+                 material_register_id=m.material_register_id,
                  rate_snapshot=m.rate_snapshot, rate_source=m.rate_source)
             for m in db.scalars(select(ReportMaterial).where(ReportMaterial.report_id == r.id).order_by(ReportMaterial.id))
         ],

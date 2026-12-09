@@ -125,9 +125,11 @@ export interface ActivityLine {
 
 export interface EquipmentLine {
   kind: 'Machine' | 'Truck' | 'Tool'
+  equipmentRegisterId: number | null
   name: string
   details: string
   hours: number
+  fuelOpening: number
   tripsSand: number
   tripsStones: number
   fuelReceived: number
@@ -139,6 +141,7 @@ export interface EquipmentLine {
 
 export interface MaterialLine {
   kind: 'received' | 'used'
+  materialRegisterId: number | null
   name: string
   quantity: number
   unit: string
@@ -270,6 +273,8 @@ export const getReport = async (code: string): Promise<ReportDetail> => {
         name: string
         details: string | null
         hours: number
+        equipment_register_id?: number | null
+        fuel_opening?: number | null
         fuel_received: number
         fuel_used: number
         fuel_balance: number
@@ -280,9 +285,11 @@ export const getReport = async (code: string): Promise<ReportDetail> => {
         rate_source?: string | null
       }) => ({
         kind: e.kind ?? 'Machine',
+        equipmentRegisterId: e.equipment_register_id ?? null,
         name: e.name,
         details: e.details ?? '',
         hours: e.hours,
+        fuelOpening: Number(e.fuel_opening ?? 0),
         tripsSand: e.trips_sand ?? 0,
         tripsStones: e.trips_stones ?? 0,
         fuelReceived: e.fuel_received,
@@ -298,10 +305,12 @@ export const getReport = async (code: string): Promise<ReportDetail> => {
       name: string
       quantity: number
       unit: string
+      material_register_id?: number | null
       rate_snapshot?: number | null
       rate_source?: string | null
     }) => ({
       kind: m.kind,
+      materialRegisterId: m.material_register_id ?? null,
       name: m.name,
       quantity: Number(m.quantity),
       unit: m.unit,
@@ -373,16 +382,24 @@ const body = (d: ReportInput) => ({
 
   equipment: d.equipment.map((e) => ({
     kind: e.kind,
+    equipment_register_id: e.equipmentRegisterId,
     name: e.name,
     details: e.details || null,
     hours: e.hours,
+    fuel_opening: e.fuelOpening,
     trips_sand: e.tripsSand,
     trips_stones: e.tripsStones,
     fuel_received: e.fuelReceived,
     fuel_used: e.fuelUsed,
   })),
 
-  materials: d.materials,
+  materials: d.materials.map((m) => ({
+    kind: m.kind,
+    material_register_id: m.materialRegisterId,
+    name: m.name,
+    quantity: m.quantity,
+    unit: m.unit,
+  })),
 
   workers: d.workers.map((w) => ({
     role: w.role,
