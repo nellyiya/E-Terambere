@@ -1657,7 +1657,12 @@ def dashboard(db: Session = Depends(get_db)):
     for _, _, cat, amt in cost_events(db, [p.id for p in projects]):
         by_cat[cat] = by_cat.get(cat, 0) + amt
     return {"kpi": {"projects": len(projects), "active": sum(p.status == "Active" for p in projects), "completed": sum(p.status == "Completed" for p in projects),
-                    "avg_progress": round(sum(progs) / len(progs)) if progs else 0, "avg_financial_progress": round(sum(fin_progress(p.contract_value, st[p.id]["spent"]) for p in projects) / len(projects)) if projects else 0, "reports": db.scalar(select(func.count()).select_from(Report)) or 0,
+                    "avg_progress": round(sum(progs) / len(progs)) if progs else 0, "avg_financial_progress": round(
+    sum(
+        float(fin_progress(p.contract_value, st[p.id]["spent"]))
+        for p in projects
+    ) / len(projects)
+) if projects else 0,
                     "pending": db.scalar(select(func.count()).select_from(Report).where(Report.status == "Pending")) or 0, "cost": sum(by_cat.values()),
                     "supervisors": db.scalar(select(func.count()).select_from(Supervisor)) or 0, "active_supervisors": db.scalar(select(func.count()).select_from(Supervisor).where(Supervisor.active)) or 0},
             "reports_per_day": [{"date": d, "count": n} for d, n in per_day], "cost_by_category": [{"category": c, "amount": by_cat.get(c, 0)} for c in ALL_CATEGORIES]}
