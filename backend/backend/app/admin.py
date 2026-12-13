@@ -6,13 +6,13 @@ from decimal import Decimal
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File, Form
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 from .auth import admin_only
 from .db import get_db
 from .costing import APPROVED, CATEGORIES, cost_events, period_args, require_approved_report, totals_by_project
 from .security import hash_password, now, password_problems, verify_password
-from .models import AdminSettings, AdminUser, BoqBill, BoqItem, BoqSection, BoqSubsection, BoqVerifiedProgress, CostEntry, Project, ProjectSupervisor, Report, ReportActivity, ReportEquipment, ReportEvent, ReportMaterial, ReportPhoto, ReportWork, ReportWorkVerification, ReportWorker, Site, Supervisor, WorkerCategory, ProjectRate, ProjectLaborCategory, EquipmentRegister, MaterialRegister
+from .models import AdminSettings, AdminUser, BoqBill, BoqItem, BoqSection, BoqSubsection, BoqVerifiedProgress, CostEntry, Project, ProjectSupervisor, Report, ReportActivity, ReportEquipment, ReportEvent, ReportMaterial, ReportPhoto, ReportWork, ReportWorkVerification, ReportWorker, Site, Supervisor, WorkerCategory, ProjectRate, ProjectLaborCategory, EquipmentRegister, MaterialRegister, ProjectContractItem, ReportSubcontractWork
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin_only)])
 Status = Literal["Planning", "Active", "On Hold", "Completed"]
@@ -133,24 +133,46 @@ def stats(db: Session, ids: list[int]) -> dict[int, dict]:
         return {}
     def q(stmt):
         return {r[0]: r[1] for r in db.execute(stmt).all()}
-    manual_earned = q(
-        select(BoqItem.project_id, func.sum(BoqVerifiedProgress.verified_quantity * BoqItem.rate))
-        .join(BoqVerifiedProgress, BoqVerifiedProgress.boq_item_id == BoqItem.id)
-        .where(BoqItem.project_id.in_(ids))
-        .group_by(BoqItem.project_id)
-    )
-    report_earned = q(
-        select(BoqItem.project_id, func.sum(ReportWorkVerification.verified_quantity * BoqItem.rate))
-        .join(ReportWork, ReportWork.boq_item_id == BoqItem.id)
-        .join(ReportWorkVerification, ReportWorkVerification.report_work_id == ReportWork.id)
+    # Turnover (revenue earned). For every BOQ item take the larger of
+    #   - the quantity in APPROVED supervisor reports, and
+    #   - the quantity verified by the admin (manual + on approved reports),
+    # then multiply by the BOQ rate. Taking the larger one counts approved
+    # reported work without waiting for verification, and never counts the
+    # same work twice.
+    boq_rows = db.execute(
+        select(BoqItem.id, BoqItem.project_id, BoqItem.rate, BoqItem.quantity).where(BoqItem.project_id.in_(ids))
+    ).all()
+    reported_qty = q(
+        select(ReportWork.boq_item_id, func.sum(ReportWork.quantity))
         .join(Report, Report.id == ReportWork.report_id)
+        .join(BoqItem, BoqItem.id == ReportWork.boq_item_id)
         .where(BoqItem.project_id.in_(ids), Report.status == APPROVED)
-        .group_by(BoqItem.project_id)
+        .group_by(ReportWork.boq_item_id)
     )
-    earned = {
-        pid: float(manual_earned.get(pid) or 0) + float(report_earned.get(pid) or 0)
-        for pid in ids
-    }
+    manual_verified_qty = q(
+        select(BoqVerifiedProgress.boq_item_id, func.sum(BoqVerifiedProgress.verified_quantity))
+        .join(BoqItem, BoqItem.id == BoqVerifiedProgress.boq_item_id)
+        .where(BoqItem.project_id.in_(ids))
+        .group_by(BoqVerifiedProgress.boq_item_id)
+    )
+    report_verified_qty = q(
+        select(ReportWork.boq_item_id, func.sum(ReportWorkVerification.verified_quantity))
+        .join(ReportWork, ReportWork.id == ReportWorkVerification.report_work_id)
+        .join(Report, Report.id == ReportWork.report_id)
+        .join(BoqItem, BoqItem.id == ReportWork.boq_item_id)
+        .where(BoqItem.project_id.in_(ids), Report.status == APPROVED)
+        .group_by(ReportWork.boq_item_id)
+    )
+    earned = {pid: Decimal("0") for pid in ids}
+    for item_id, pid, rate, boq_qty in boq_rows:
+        reported = Decimal(str(reported_qty.get(item_id) or 0))
+        verified = Decimal(str(manual_verified_qty.get(item_id) or 0)) + Decimal(
+            str(report_verified_qty.get(item_id) or 0)
+        )
+        qty = max(reported, verified)
+        if boq_qty is not None:
+            qty = min(qty, Decimal(str(boq_qty)))  # never earn more than the contract quantity
+        earned[pid] += qty * Decimal(str(rate or 0))
     reports = q(select(Report.project_id, func.count()).where(Report.project_id.in_(ids)).group_by(Report.project_id))
     approved = q(select(Report.project_id, func.count()).where(Report.project_id.in_(ids), Report.status == APPROVED).group_by(Report.project_id))
     sites = q(select(Site.project_id, func.count()).where(Site.project_id.in_(ids)).group_by(Site.project_id))
@@ -327,6 +349,33 @@ def validate_boq_assignment(
         subsection = db.get(BoqSubsection, subsection_id)
         if not subsection or subsection.section_id != section_id:
             raise HTTPException(422, "The selected subsection does not belong to this section.")
+
+
+def ensure_boq_number_free(
+    db: Session,
+    project_id: int,
+    item_no: str,
+    section_id: int | None,
+    exclude_id: int | None = None,
+):
+    """The same item number may appear in different sections, but not twice
+    inside the same section (or twice among unassigned items)."""
+    conditions = [
+        BoqItem.project_id == project_id,
+        BoqItem.item_no == item_no.strip(),
+    ]
+    conditions.append(
+        BoqItem.section_id.is_(None) if section_id is None else BoqItem.section_id == section_id
+    )
+    if exclude_id is not None:
+        conditions.append(BoqItem.id != exclude_id)
+
+    if db.scalar(select(BoqItem.id).where(*conditions).limit(1)):
+        raise HTTPException(
+            409,
+            "This item number is already used in the same section. "
+            "Use a different number, or put the item in another section.",
+        )
 
 
 def boq_item_no_locked(db: Session, bid: int) -> bool:
@@ -602,14 +651,7 @@ def add_boq(code: str, body: BoqIn, db: Session = Depends(get_db)):
     project = find_project(db, code)
     validate_boq_assignment(db, project.id, body.section_id, body.subsection_id)
 
-    duplicate = db.scalar(
-        select(BoqItem.id).where(
-            BoqItem.project_id == project.id,
-            BoqItem.item_no == body.item_no,
-        )
-    )
-    if duplicate:
-        raise HTTPException(409, "That original tender item code already exists in this project.")
+    ensure_boq_number_free(db, project.id, body.item_no, body.section_id)
 
     item = BoqItem(
         project_id=project.id,
@@ -635,30 +677,21 @@ def create_complete_boq(
 ):
     project = find_project(db, code)
 
-    submitted_numbers = []
+    # Every submitted section is new, so only repeats inside one section
+    # matter. The same number may appear in different sections.
     for section in body.sections:
-        for subsection in section.subsections:
-            for item in subsection.items:
-                submitted_numbers.append(item.item_no.strip())
-
-    if len(submitted_numbers) != len(set(submitted_numbers)):
-        raise HTTPException(409, "Duplicate item numbers exist in this submission.")
-
-    existing_numbers = set(
-        db.scalars(
-            select(BoqItem.item_no).where(
-                BoqItem.project_id == project.id,
-                BoqItem.item_no.in_(submitted_numbers),
+        numbers = [
+            item.item_no.strip()
+            for subsection in section.subsections
+            for item in subsection.items
+        ]
+        repeated = sorted({n for n in numbers if numbers.count(n) > 1})
+        if repeated:
+            raise HTTPException(
+                409,
+                f"Item numbers repeated inside section '{section.name}': "
+                f"{', '.join(repeated)}",
             )
-        ).all()
-    )
-
-    duplicates = existing_numbers.intersection(submitted_numbers)
-    if duplicates:
-        raise HTTPException(
-            409,
-            f"These tender item numbers already exist: {', '.join(sorted(duplicates))}",
-        )
 
     next_section_order = (
         db.scalar(
@@ -755,15 +788,11 @@ def update_boq(bid: int, body: BoqIn, db: Session = Depends(get_db)):
     if body.item_no != item.item_no:
         if boq_item_no_locked(db, bid):
             raise HTTPException(409, "Tender code is locked because this item has report or verification history.")
-        duplicate = db.scalar(
-            select(BoqItem.id).where(
-                BoqItem.project_id == item.project_id,
-                BoqItem.item_no == body.item_no,
-                BoqItem.id != bid,
-            ).limit(1)
-        )
-        if duplicate:
-            raise HTTPException(409, "This tender code is already used in this project.")
+
+    if body.item_no != item.item_no or body.section_id != item.section_id:
+        ensure_boq_number_free(db, item.project_id, body.item_no, body.section_id, exclude_id=bid)
+
+    if body.item_no != item.item_no:
         item.item_no = body.item_no.strip()
     item.description = body.description.strip()
     item.unit = body.unit.strip()
@@ -1126,6 +1155,10 @@ class WorkerLine(BaseModel):
     headcount: int = Field(ge=0, le=10000)
     daily_wage: int = Field(ge=0, le=10**7)
 
+class SubcontractLine(BaseModel):
+    contract_item_id: int
+    quantity: Decimal = Field(gt=0, lt=10**28)
+
 class ReportIn(BaseModel):
     project: str
     site: str
@@ -1143,6 +1176,7 @@ class ReportIn(BaseModel):
     equipment: list[EquipmentLine] = []
     materials: list[MaterialLine] = []
     workers: list[WorkerLine] = []
+    subcontract_work: list[SubcontractLine] = []
     @field_validator("start_time", "end_time")
     @classmethod
     def check_time(cls, v):
@@ -1155,7 +1189,24 @@ class ReportIn(BaseModel):
             raise ValueError("end_time must be after start_time")
         return self
 
-def prepare_report(db: Session, body: ReportIn):
+def ensure_one_report_per_day(db: Session, project_id: int, site_id: int, report_date: date, supervisor_id: int | None, exclude_id: int | None = None) -> None:
+    """One report per project, site, supervisor and day. A returned report counts too: correct and resubmit it."""
+    q = select(Report.code).where(
+        Report.project_id == project_id,
+        Report.site_id == site_id,
+        Report.report_date == report_date,
+        Report.supervisor_id == supervisor_id,
+    )
+    if exclude_id is not None:
+        q = q.where(Report.id != exclude_id)
+    existing = db.scalar(q.limit(1))
+    if existing:
+        raise HTTPException(
+            409,
+            f"A report for {report_date:%d %b %Y} by this supervisor already exists for this site ({existing}). Edit that report instead of adding a second one.",
+        )
+
+def prepare_report(db: Session, body: ReportIn, exclude_id: int | None = None):
     p = find_project(db, body.project)
     site = db.scalar(select(Site).where(Site.project_id == p.id, Site.name == body.site))
     if not site:
@@ -1164,6 +1215,7 @@ def prepare_report(db: Session, body: ReportIn):
         raise HTTPException(422, "That supervisor does not exist.")
     if body.report_date > date.today() + timedelta(days=1):
         raise HTTPException(422, "report_date: a report can't be dated in the future.")
+    ensure_one_report_per_day(db, p.id, site.id, body.report_date, body.supervisor_id, exclude_id)
     ids = [w.boq_item_id for w in body.work]
     if len(set(ids)) != len(ids):
         raise HTTPException(422, "work: each bill of quantities item can be used only once per report.")
@@ -1186,7 +1238,70 @@ def prepare_report(db: Session, body: ReportIn):
     if material_ids - valid_materials:
         raise HTTPException(422, "materials: selected material does not belong to this project.")
 
+    sub_ids = [s.contract_item_id for s in body.subcontract_work]
+    if len(set(sub_ids)) != len(sub_ids):
+        raise HTTPException(422, "subcontract_work: each contracted item can be used only once per report.")
+    if sub_ids:
+        valid_sub = set(db.scalars(select(ProjectContractItem.id).where(
+            ProjectContractItem.project_id == p.id,
+            ProjectContractItem.id.in_(sub_ids),
+        )))
+        if set(sub_ids) - valid_sub:
+            raise HTTPException(422, "subcontract_work: a contracted item does not belong to this project.")
+
     return p, site
+
+# ---- fuel chain: a machine's closing balance is the next report's opening balance
+def _fuel_match(register_id, name: str):
+    """Match a machine across reports: by register id, else by (case-insensitive) name."""
+    if register_id:
+        return ReportEquipment.equipment_register_id == register_id
+    return and_(ReportEquipment.equipment_register_id.is_(None),
+                func.lower(ReportEquipment.name) == name.strip().lower())
+
+def _before(rep: Report):
+    return or_(Report.report_date < rep.report_date,
+               and_(Report.report_date == rep.report_date, Report.id < rep.id))
+
+def _after(rep: Report):
+    return or_(Report.report_date > rep.report_date,
+               and_(Report.report_date == rep.report_date, Report.id > rep.id))
+
+
+def previous_fuel_balance(db: Session, rep: Report, register_id, name: str) -> Decimal | None:
+    """Closing fuel balance of this machine in the latest earlier report of the same project (None if there is no earlier one)."""
+    bal = db.scalar(
+        select(ReportEquipment.fuel_balance)
+        .join(Report, Report.id == ReportEquipment.report_id)
+        .where(Report.project_id == rep.project_id, Report.id != rep.id,
+               _before(rep), _fuel_match(register_id, name))
+        .order_by(Report.report_date.desc(), Report.id.desc())
+        .limit(1)
+    )
+    return Decimal(str(bal)) if bal is not None else None
+
+def rebuild_fuel_chain(db: Session, project_id: int) -> None:
+    """Recompute opening/closing fuel for EVERY machine line of a project, in date order.
+    Each machine's opening balance is the closing balance of its previous report.
+    The first report keeps the opening balance that was typed in.
+    Safe to call after any save, delete or status change, from the admin or the supervisor side."""
+    db.flush()
+    rows = db.execute(
+        select(ReportEquipment)
+        .join(Report, Report.id == ReportEquipment.report_id)
+        .where(Report.project_id == project_id)
+        .order_by(Report.report_date, Report.id, ReportEquipment.id)
+    ).scalars().all()
+    balance: dict[tuple, Decimal] = {}
+    for line in rows:
+        if (line.kind or "").strip().lower() == "tool":
+            continue  # tools use no fuel
+        key = ("r", line.equipment_register_id) if line.equipment_register_id else ("n", (line.name or "").strip().lower())
+        opening = balance[key] if key in balance else Decimal(str(line.fuel_opening or 0))
+        closing = opening + Decimal(str(line.fuel_received or 0)) - Decimal(str(line.fuel_used or 0))
+        line.fuel_opening = opening
+        line.fuel_balance = closing
+        balance[key] = closing
 
 def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn, preserve_work: bool = False):
     if not preserve_work:
@@ -1219,7 +1334,10 @@ def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn,
             f"{register.name} / {register.plate_no}".strip(" /")
             if register else e.name.strip()
         )
-        calculated_balance = e.fuel_opening + e.fuel_received - e.fuel_used
+        # The form's opening balance is used only on this machine's first report.
+        previous = previous_fuel_balance(db, rep, e.equipment_register_id, saved_name)
+        opening = previous if previous is not None else Decimal(str(e.fuel_opening))
+        calculated_balance = opening + Decimal(str(e.fuel_received)) - Decimal(str(e.fuel_used))
 
         db.add(ReportEquipment(
             report_id=rep.id,
@@ -1230,7 +1348,7 @@ def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn,
             hours=e.hours,
             trips_sand=e.trips_sand,
             trips_stones=e.trips_stones,
-            fuel_opening=e.fuel_opening,
+            fuel_opening=opening,
             fuel_received=e.fuel_received,
             fuel_used=e.fuel_used,
             fuel_balance=calculated_balance,
@@ -1291,6 +1409,63 @@ def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn,
             daily_wage=official_rate,
             labor_category_id=category_id,
         ))
+    # Reported quantities must never exceed the BOQ quantity (counting other
+    # Pending/Approved reports of the same project). Lump-sum items (quantity 1)
+    # must be reported as the fraction completed, e.g. 0.25 for 25%.
+    for w in body.work:
+        boq_item = db.get(BoqItem, w.boq_item_id)
+        if not boq_item or boq_item.project_id != p.id:
+            raise HTTPException(400, "A BOQ work line does not belong to this project.")
+        if boq_item.quantity is None:
+            continue
+        already = db.scalar(
+            select(func.coalesce(func.sum(ReportWork.quantity), 0))
+            .join(Report, Report.id == ReportWork.report_id)
+            .where(
+                ReportWork.boq_item_id == boq_item.id,
+                Report.project_id == p.id,
+                Report.id != rep.id,
+                Report.status.in_(["Pending", APPROVED]),
+            )
+        ) or 0
+        remaining = max(Decimal("0"), Decimal(str(boq_item.quantity)) - Decimal(str(already)))
+        if Decimal(str(w.quantity)) > remaining:
+            raise HTTPException(
+                422,
+                f"BOQ item {boq_item.item_no} ({boq_item.description}): only {remaining:g} {boq_item.unit} remaining. "
+                "For lump-sum items enter the fraction completed (e.g. 0.25 for 25%).",
+            )
+
+    # Subcontracted work: the total reported for a contract item (other
+    # Pending/Approved reports plus this one) must not exceed its contract quantity.
+    # Lump-sum items (quantity 1) are reported as the fraction completed.
+    this_report_sub: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
+    for s_line in body.subcontract_work:
+        this_report_sub[s_line.contract_item_id] += Decimal(str(s_line.quantity))
+    for contract_item_id, this_qty in this_report_sub.items():
+        contract_item = db.get(ProjectContractItem, contract_item_id)
+        if not contract_item or contract_item.project_id != p.id:
+            raise HTTPException(400, "A subcontracted item does not belong to this project.")
+        if contract_item.quantity is None:
+            continue
+        already_sub = db.scalar(
+            select(func.coalesce(func.sum(ReportSubcontractWork.quantity), 0))
+            .join(Report, Report.id == ReportSubcontractWork.report_id)
+            .where(
+                ReportSubcontractWork.contract_item_id == contract_item.id,
+                Report.project_id == p.id,
+                Report.id != rep.id,
+                Report.status.in_(["Pending", APPROVED]),
+            )
+        ) or 0
+        sub_remaining = max(Decimal("0"), Decimal(str(contract_item.quantity)) - Decimal(str(already_sub)))
+        if this_qty > sub_remaining:
+            raise HTTPException(
+                422,
+                f"Subcontracted item {contract_item.item_no} ({contract_item.description}): only {sub_remaining:g} {contract_item.unit} remaining. "
+                "For lump-sum items enter the fraction completed (e.g. 0.25 for 25%).",
+            )
+
     existing_work = db.scalars(
         select(ReportWork).where(ReportWork.report_id == rep.id)
     ).all()
@@ -1322,12 +1497,24 @@ def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn,
                 )
             db.delete(row)
 
+    # Subcontracted work: replaced on every save. The contract rate is copied
+    # when the report is approved, not here.
+    db.execute(delete(ReportSubcontractWork).where(ReportSubcontractWork.report_id == rep.id))
+    for s in body.subcontract_work:
+        db.add(ReportSubcontractWork(
+            report_id=rep.id,
+            contract_item_id=s.contract_item_id,
+            quantity=s.quantity,
+        ))
+
 def fuel_warnings(db: Session, rep: Report, p: Project, body: ReportIn) -> list[str]:
     """Warn when opening fuel plus received fuel is insufficient for fuel used."""
     out = []
 
     for e in body.equipment:
-        calculated = e.fuel_opening + e.fuel_received - e.fuel_used
+        previous = previous_fuel_balance(db, rep, e.equipment_register_id, e.name)
+        opening = previous if previous is not None else e.fuel_opening
+        calculated = float(opening) + e.fuel_received - e.fuel_used
 
         if calculated < 0:
             out.append(
@@ -1437,7 +1624,7 @@ def report_detail(db: Session, r: Report, base: str = "") -> dict:
                  fuel_balance=float(e.fuel_balance), kind=e.kind,
                  equipment_register_id=e.equipment_register_id,
                  trips_sand=e.trips_sand, trips_stones=e.trips_stones,
-                 rate_snapshot=e.rate_snapshot, rate_source=e.rate_source)
+                 rate_snapshot=e.rate_snapshot, rate_unit=e.rate_unit, rate_source=e.rate_source)
             for e in db.scalars(select(ReportEquipment).where(ReportEquipment.report_id == r.id).order_by(ReportEquipment.id))
         ],
         materials=[
@@ -1450,6 +1637,27 @@ def report_detail(db: Session, r: Report, base: str = "") -> dict:
             dict(role=w.role, headcount=w.headcount, daily_wage=w.daily_wage, amount=w.headcount * w.daily_wage)
             for w in db.scalars(select(ReportWorker).where(ReportWorker.report_id == r.id).order_by(ReportWorker.id))
         ],
+        subcontract_work=[
+            dict(
+                id=line.id,
+                contract_item_id=line.contract_item_id,
+                item_no=item.item_no,
+                description=item.description,
+                unit=item.unit,
+                section_id=item.section_id,
+                subsection_id=item.subsection_id,
+                quantity=str(line.quantity),
+                rate=str(line.rate_snapshot if line.rate_snapshot is not None else item.rate),
+                amount=str(line.quantity * (line.rate_snapshot if line.rate_snapshot is not None else item.rate)),
+                contracted_quantity=str(item.quantity),
+            )
+            for line, item in db.execute(
+                select(ReportSubcontractWork, ProjectContractItem)
+                .join(ProjectContractItem, ProjectContractItem.id == ReportSubcontractWork.contract_item_id)
+                .where(ReportSubcontractWork.report_id == r.id)
+                .order_by(ProjectContractItem.item_no, ReportSubcontractWork.id)
+            ).all()
+        ],
         activity_details=[
             dict(description=a.description, quantity=a.quantity, location=a.location)
             for a in db.scalars(select(ReportActivity).where(ReportActivity.report_id == r.id).order_by(ReportActivity.id))
@@ -1460,6 +1668,33 @@ def report_detail(db: Session, r: Report, base: str = "") -> dict:
         ],
     )
 
+@router.get("/projects/{code}/fuel-balances")
+def fuel_balances(code: str, as_of: date | None = None, exclude: str | None = None, db: Session = Depends(get_db)):
+    """Closing fuel balance per machine = the opening balance of the next report.
+    as_of:   balances from reports dated on or before this day.
+    exclude: code of the report being edited. Only reports BEFORE it count, so a report never
+             becomes its own opening balance."""
+    p = find_project(db, code)
+    q = (select(ReportEquipment.equipment_register_id, ReportEquipment.name, ReportEquipment.fuel_balance)
+         .join(Report, Report.id == ReportEquipment.report_id)
+         .where(Report.project_id == p.id)
+         .order_by(Report.report_date.desc(), Report.id.desc(), ReportEquipment.id.desc()))
+    if exclude:
+        edited = find_report(db, exclude)
+        day = as_of or edited.report_date
+        q = q.where(Report.id != edited.id,
+                    or_(Report.report_date < day, and_(Report.report_date == day, Report.id < edited.id)))
+    elif as_of:
+        q = q.where(Report.report_date <= as_of)
+    seen, out = set(), []
+    for rid, name, bal in db.execute(q).all():
+        key = ("r", rid) if rid else ("n", (name or "").strip().lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(dict(equipment_register_id=rid, name=name, opening_balance=float(bal or 0)))
+    return out
+
 @router.post("/reports", status_code=201)
 def create_report(body: ReportIn, db: Session = Depends(get_db), admin: AdminUser = Depends(admin_only)):
     p, site = prepare_report(db, body)
@@ -1469,6 +1704,7 @@ def create_report(body: ReportIn, db: Session = Depends(get_db), admin: AdminUse
     count = db.scalar(select(func.count()).select_from(Report)) or 0
     r.code = f"RPT-{count:04d}"
     save_lines(db, r, p, site, body)
+    rebuild_fuel_chain(db, p.id)
     log_event(db, r, "submitted", admin.email)
     warnings = fuel_warnings(db, r, p, body)
     db.commit()
@@ -1531,7 +1767,7 @@ def update_report(code: str, body: ReportIn, db: Session = Depends(get_db), admi
 
     if body.project != db.get(Project, r.project_id).code:
         raise HTTPException(400, "A report's project can't be changed. Delete it and create a new one.")
-    p, site = prepare_report(db, body)
+    p, site = prepare_report(db, body, exclude_id=r.id)
     r.site_id, r.supervisor_id, r.report_date, r.activity = site.id, body.supervisor_id, body.report_date, body.activity.strip()
     if r.status == "Returned":  # a corrected report is resubmitted into the same record, never duplicated
         action, note = "resubmitted", None
@@ -1544,6 +1780,7 @@ def update_report(code: str, body: ReportIn, db: Session = Depends(get_db), admi
     r.notes = (body.notes or "").strip() or None
     r.start_time, r.end_time, r.challenge = body.start_time, body.end_time, (body.challenge or "").strip() or None
     save_lines(db, r, p, site, body, preserve_work=True)
+    rebuild_fuel_chain(db, p.id)
     warnings = fuel_warnings(db, r, p, body)
     db.commit()
     return {**report_detail(db, r), "warnings": warnings}
@@ -1564,13 +1801,15 @@ def delete_report(code: str, db: Session = Depends(get_db)):
     db.execute(delete(ReportWork).where(ReportWork.report_id == r.id))
     db.execute(delete(CostEntry).where(CostEntry.report_id == r.id))
 
-    for tbl in (ReportActivity, ReportEquipment, ReportMaterial, ReportWorker, ReportEvent):
+    for tbl in (ReportActivity, ReportEquipment, ReportMaterial, ReportWorker, ReportSubcontractWork, ReportEvent):
         db.execute(delete(tbl).where(tbl.report_id == r.id))
 
     db.execute(delete(ReportPhoto).where(ReportPhoto.report_id == r.id))
 
+    project_id_for_fuel = r.project_id
     db.delete(r)
     db.flush()
+    rebuild_fuel_chain(db, project_id_for_fuel)
 
     # Temporarily assign unique codes to avoid conflicts during renumbering
     reports = list(db.scalars(select(Report).order_by(Report.id)))
@@ -1620,8 +1859,11 @@ def work_done(project: str | None = None, site: str | None = None, date_from: da
 
 # ---------- finance
 def finance_of(p: Project, s: dict) -> dict:
-    f_cost = round(s["spent"] * p.contract_value / s["earned"]) if s["earned"] > 0 else None
-    return dict(id=p.code, name=p.name, contract_value=p.contract_value, spent=s["spent"], earned=s["earned"], profit=s["earned"] - s["spent"], progress=physical_progress(p.start_date, p.end_date),
+    # spent can be a Decimal and earned a float; do the arithmetic in Decimal.
+    spent = Decimal(str(s["spent"]))
+    earned = Decimal(str(s["earned"]))
+    f_cost = round(spent * p.contract_value / earned) if earned > 0 else None
+    return dict(id=p.code, name=p.name, contract_value=p.contract_value, spent=float(spent), earned=float(earned), profit=float(earned - spent), progress=physical_progress(p.start_date, p.end_date),
                 forecast_cost=f_cost, forecast_profit=(p.contract_value - f_cost) if f_cost is not None else None)
 
 @router.get("/finance/projects")

@@ -71,10 +71,12 @@ function refreshBoq(qc: ReturnType<typeof useQueryClient>, id: string) {
 function BoqDialog({
   id,
   item,
+  sections,
   onClose,
 }: {
   id: string
   item?: BoqItem
+  sections: BoqSection[]
   onClose: () => void
 }) {
   const qc = useQueryClient()
@@ -99,8 +101,9 @@ function BoqDialog({
 
   const err: Record<string, string> = {}
 
-  if (!/^\d+(?:\.\d+)?$/.test(v.itemNo.trim())) {
-    err.itemNo = 'Enter the existing tender item number, for example 301.'
+  // Item number is free text chosen by the admin (1.2.1, A-2, 301 ...).
+  if (!v.itemNo.trim()) {
+    err.itemNo = 'Enter an item number.'
   }
 
   if (v.description.trim().length < 2) {
@@ -134,8 +137,9 @@ function BoqDialog({
     mutationFn: () => {
       const data: BoqInput = {
         item_no: v.itemNo.trim(),
-        section_id: item?.sectionId ?? null,
-        subsection_id: item?.subsectionId ?? null,
+        section_id: v.sectionId ? Number(v.sectionId) : null,
+        subsection_id:
+          v.sectionId && v.subsectionId ? Number(v.subsectionId) : null,
         description: v.description.trim(),
         unit: v.unit.trim(),
         rate,
@@ -151,6 +155,9 @@ function BoqDialog({
       onClose()
     },
   })
+
+  const subsectionOptions =
+    sections.find(s => String(s.id) === v.sectionId)?.subsections ?? []
 
   const border = (key: string) =>
     touched && err[key] ? 'border-red-400' : 'border-slate-200'
@@ -188,11 +195,47 @@ function BoqDialog({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="block text-sm">
+            Section
+            <select
+              value={v.sectionId}
+              onChange={e =>
+                setV({ ...v, sectionId: e.target.value, subsectionId: '' })
+              }
+              className={cls}
+            >
+              <option value="">No section</option>
+              {sections.map(s => (
+                <option key={s.id} value={s.id}>
+                  {s.number ? `${s.number}. ` : ''}{s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="block text-sm">
+            Subsection
+            <select
+              value={v.subsectionId}
+              onChange={e => setV({ ...v, subsectionId: e.target.value })}
+              disabled={!v.sectionId || !subsectionOptions.length}
+              className={`${cls} disabled:bg-slate-50 disabled:text-slate-400`}
+            >
+              <option value="">No subsection</option>
+              {subsectionOptions.map(s => (
+                <option key={s.id} value={s.id}>
+                  {s.number ? `${s.number}. ` : ''}{s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="block text-sm">
             Item No
             <input
               type="text"
-              inputMode="decimal"
-              placeholder="e.g. 1.0"
+              placeholder="Any numbering, e.g. 1.2.1, A-2, 301"
               value={v.itemNo}
               disabled={!!item?.itemNoLocked}
               onChange={e => setV({ ...v, itemNo: e.target.value })}
@@ -1060,6 +1103,7 @@ const itemsQuery = useQuery({
         <BoqDialog
           id={id}
           item={dlg.kind === 'edit' ? dlg.item : undefined}
+          sections={sections}
           onClose={() => setDlg(null)}
         />
       )}

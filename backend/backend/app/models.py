@@ -128,7 +128,6 @@ class BoqBill(Base):
 
 class BoqItem(Base):
     __tablename__ = "boq_items"
-    __table_args__ = (UniqueConstraint("project_id", "item_no"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(
@@ -320,6 +319,8 @@ class ReportEquipment(Base):
     )
     rate_snapshot: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     rate_source: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    # "hour": cost = hours x rate. "day": cost = one rate per day worked.
+    rate_unit: Mapped[str | None] = mapped_column(String(10), nullable=True)
 
 
 class ReportMaterial(Base):
@@ -340,6 +341,28 @@ class ReportMaterial(Base):
     unit: Mapped[str] = mapped_column(String(20))
     rate_snapshot: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     rate_source: Mapped[str | None] = mapped_column(String(24), nullable=True)
+
+
+class ReportSubcontractWork(Base):
+    """Subcontracted work done on the report day, chosen from the project's
+    contracted items. The cost is quantity x the contract rate, counted once
+    the report is approved."""
+
+    __tablename__ = "report_subcontract_work"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_id: Mapped[int] = mapped_column(
+        ForeignKey("reports.id", ondelete="CASCADE"), index=True
+    )
+    contract_item_id: Mapped[int] = mapped_column(
+        ForeignKey("project_contract_items.id", ondelete="RESTRICT"), index=True
+    )
+    quantity: Mapped[Decimal] = mapped_column(Numeric(78, 20), nullable=False)
+    # Contract rate copied when the report is approved, so later rate edits
+    # never change approved history.
+    rate_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(78, 20), nullable=True
+    )
 
 
 class ReportWorker(Base):
@@ -464,7 +487,6 @@ class SubcontractorItem(Base):
 
 class ProjectContractItem(Base):
     __tablename__ = "project_contract_items"
-    __table_args__ = (UniqueConstraint("project_id", "item_no"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(
@@ -477,6 +499,49 @@ class ProjectContractItem(Base):
     quantity: Mapped[Decimal] = mapped_column(Numeric(38, 10), nullable=False)
     rate: Mapped[Decimal] = mapped_column(Numeric(38, 10), nullable=False)
     amount: Mapped[Decimal] = mapped_column(Numeric(78, 20), nullable=False)
+    section_id: Mapped[int | None] = mapped_column(
+        ForeignKey("contract_sections.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    subsection_id: Mapped[int | None] = mapped_column(
+        ForeignKey("contract_subsections.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+
+class ContractSection(Base):
+    """A section of the project's contracted (subcontractor) work items."""
+
+    __tablename__ = "contract_sections"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    number: Mapped[str] = mapped_column(String(30), default="")
+    name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sort_order: Mapped[int] = mapped_column(default=1)
+
+    subsections: Mapped[list["ContractSubsection"]] = relationship(
+        cascade="all, delete-orphan",
+        order_by="ContractSubsection.sort_order",
+    )
+
+
+class ContractSubsection(Base):
+    __tablename__ = "contract_subsections"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    section_id: Mapped[int] = mapped_column(
+        ForeignKey("contract_sections.id", ondelete="CASCADE"), index=True
+    )
+    number: Mapped[str] = mapped_column(String(30), default="")
+    name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sort_order: Mapped[int] = mapped_column(default=1)
 
 
 class ProjectRate(Base):

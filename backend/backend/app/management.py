@@ -13,12 +13,14 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .admin import fin_progress, find_project, find_report, log_event
+from .admin import ensure_one_report_per_day, fin_progress, find_project, find_report, log_event
 from .auth import admin_only
 from .costing import (
     APPROVED,
     LABELS,
     cost_events,
+    equipment_amount,
+    register_equipment_price,
     mkey,
     norm,
     period_args,
@@ -29,6 +31,8 @@ from .models import (
     AdminUser,
     BoqItem,
     BoqVerifiedProgress,
+    ContractSection,
+    ContractSubsection,
     CostEntry,
     EquipmentRegister,
     MaterialRegister,
@@ -39,6 +43,7 @@ from .models import (
     ReportEquipment,
     ReportEvent,
     ReportMaterial,
+    ReportSubcontractWork,
     ReportWork,
     ReportWorkVerification,
     ReportWorker,
@@ -96,6 +101,7 @@ def equipment_groups(db: Session, pid: int, a, b) -> list[dict]:
             ReportEquipment.fuel_balance,
             ReportEquipment.rate_snapshot,
             ReportEquipment.rate_source,
+            ReportEquipment.rate_unit,
         )
         .join(Report, Report.id == ReportEquipment.report_id)
         .join(Site, Site.id == Report.site_id)
@@ -105,7 +111,7 @@ def equipment_groups(db: Session, pid: int, a, b) -> list[dict]:
 
     groups: dict[str, dict] = {}
 
-    for d, rid, code, site, name, details, hours, fr, fu, fb, rate, source in rows:
+    for d, rid, code, site, name, details, hours, fr, fu, fb, rate, source, rate_unit in rows:
         key = norm(name)
 
         group = groups.setdefault(
@@ -136,7 +142,7 @@ def equipment_groups(db: Session, pid: int, a, b) -> list[dict]:
         group["fr"] += float(fr)
         group["fu"] += float(fu)
 
-        amount = round(float(hours) * rate) if rate is not None else None
+        amount = equipment_amount(hours, rate, rate_unit) if rate is not None else None
 
         group["records"].append(
             dict(
@@ -1184,6 +1190,8 @@ class ContractItemIn(BaseModel):
     unit: Literal["m", "m2", "m3", "kg", "Ls", "pcs"]
     quantity: Decimal = Field(gt=0, lt=10**28)
     rate: Decimal = Field(gt=0, lt=10**28)
+    section_id: int | None = None
+    subsection_id: int | None = None
 
     @field_validator("item_no", "description")
     @classmethod
@@ -1204,7 +1212,29 @@ def contract_item_row(item: ProjectContractItem) -> dict:
         "quantity": str(item.quantity),
         "rate": str(item.rate),
         "amount": str(item.amount),
+        "section_id": item.section_id,
+        "subsection_id": item.subsection_id,
     }
+
+
+def validate_contract_assignment(
+    db: Session,
+    project_id: int,
+    section_id: int | None,
+    subsection_id: int | None,
+):
+    if subsection_id is not None and section_id is None:
+        raise HTTPException(422, "Choose a section before choosing a subsection.")
+
+    if section_id is not None:
+        section = db.get(ContractSection, section_id)
+        if not section or section.project_id != project_id:
+            raise HTTPException(422, "The selected section does not belong to this project.")
+
+    if subsection_id is not None:
+        subsection = db.get(ContractSubsection, subsection_id)
+        if not subsection or subsection.section_id != section_id:
+            raise HTTPException(422, "The selected subsection does not belong to this section.")
 
 
 def find_contract_item(db: Session, item_id: int) -> ProjectContractItem:
@@ -1235,19 +1265,15 @@ def add_contract_item(
 ):
     project = find_project(db, code)
 
-    duplicate = db.scalar(
-        select(ProjectContractItem).where(
-            ProjectContractItem.project_id == project.id,
-            ProjectContractItem.item_no == data.item_no,
-        )
-    )
-
-    if duplicate:
-        raise HTTPException(409, "This item number already exists.")
+    # Item numbers are free text chosen by the admin; the same number may
+    # be used more than once (for example in different sections).
+    validate_contract_assignment(db, project.id, data.section_id, data.subsection_id)
 
     item = ProjectContractItem(
         project_id=project.id,
         item_no=data.item_no,
+        section_id=data.section_id,
+        subsection_id=data.subsection_id,
         description=data.description,
         unit=data.unit,
         quantity=data.quantity,
@@ -1270,18 +1296,11 @@ def edit_contract_item(
 ):
     item = find_contract_item(db, item_id)
 
-    duplicate = db.scalar(
-        select(ProjectContractItem).where(
-            ProjectContractItem.project_id == item.project_id,
-            ProjectContractItem.item_no == data.item_no,
-            ProjectContractItem.id != item.id,
-        )
-    )
-
-    if duplicate:
-        raise HTTPException(409, "This item number already exists.")
+    validate_contract_assignment(db, item.project_id, data.section_id, data.subsection_id)
 
     item.item_no = data.item_no
+    item.section_id = data.section_id
+    item.subsection_id = data.subsection_id
     item.description = data.description
     item.unit = data.unit
     item.quantity = data.quantity
@@ -1301,7 +1320,203 @@ def remove_contract_item(
 ):
     item = find_contract_item(db, item_id)
 
+    used = db.scalar(
+        select(func.count())
+        .select_from(ReportSubcontractWork)
+        .where(ReportSubcontractWork.contract_item_id == item_id)
+    ) or 0
+    if used:
+        raise HTTPException(
+            409,
+            f"This item is used in {used} report line(s) and cannot be deleted.",
+        )
+
     db.delete(item)
+    db.commit()
+
+
+# ---------------------------------------------------------------- contract sections and subsections
+# Sections belong to the project and group its contracted work items.
+
+class ContractSectionIn(BaseModel):
+    number: str = Field(default="", max_length=30)
+    name: str = Field(min_length=2, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+
+
+class ContractSubsectionIn(ContractSectionIn):
+    pass
+
+
+def contract_subsection_row(sub: ContractSubsection) -> dict:
+    return {
+        "id": sub.id,
+        "section_id": sub.section_id,
+        "number": sub.number or "",
+        "name": sub.name,
+        "description": sub.description,
+        "sort_order": sub.sort_order,
+    }
+
+
+def contract_section_row(section: ContractSection) -> dict:
+    return {
+        "id": section.id,
+        "project_id": section.project_id,
+        "number": section.number or "",
+        "name": section.name,
+        "description": section.description,
+        "sort_order": section.sort_order,
+        "subsections": [contract_subsection_row(s) for s in section.subsections],
+    }
+
+
+def find_contract_section(db: Session, sid: int) -> ContractSection:
+    section = db.get(ContractSection, sid)
+    if not section:
+        raise HTTPException(404, "Contract section not found.")
+    return section
+
+
+def find_contract_subsection(db: Session, ssid: int) -> ContractSubsection:
+    subsection = db.get(ContractSubsection, ssid)
+    if not subsection:
+        raise HTTPException(404, "Contract subsection not found.")
+    return subsection
+
+
+@router.get("/projects/{code}/contract-sections")
+def list_contract_sections(code: str, db: Session = Depends(get_db)):
+    project = find_project(db, code)
+    sections = db.scalars(
+        select(ContractSection)
+        .where(ContractSection.project_id == project.id)
+        .order_by(ContractSection.sort_order, ContractSection.id)
+    ).all()
+    return [contract_section_row(section) for section in sections]
+
+
+@router.post("/projects/{code}/contract-sections", status_code=201)
+def add_contract_section(
+    code: str,
+    body: ContractSectionIn,
+    db: Session = Depends(get_db),
+):
+    project = find_project(db, code)
+    next_order = (
+        db.scalar(
+            select(func.max(ContractSection.sort_order)).where(
+                ContractSection.project_id == project.id
+            )
+        )
+        or 0
+    ) + 1
+
+    section = ContractSection(
+        project_id=project.id,
+        number=body.number.strip(),
+        name=body.name.strip(),
+        description=(body.description or "").strip() or None,
+        sort_order=next_order,
+    )
+    db.add(section)
+    db.commit()
+    db.refresh(section)
+    return contract_section_row(section)
+
+
+@router.put("/contract-sections/{sid}")
+def update_contract_section(
+    sid: int,
+    body: ContractSectionIn,
+    db: Session = Depends(get_db),
+):
+    section = find_contract_section(db, sid)
+    section.number = body.number.strip()
+    section.name = body.name.strip()
+    section.description = (body.description or "").strip() or None
+    db.commit()
+    db.refresh(section)
+    return contract_section_row(section)
+
+
+@router.delete("/contract-sections/{sid}", status_code=204)
+def delete_contract_section(sid: int, db: Session = Depends(get_db)):
+    section = find_contract_section(db, sid)
+    assigned = db.scalar(
+        select(func.count())
+        .select_from(ProjectContractItem)
+        .where(ProjectContractItem.section_id == sid)
+    ) or 0
+    if assigned:
+        raise HTTPException(
+            409,
+            f"Cannot delete this section: {assigned} item(s) are assigned to it. "
+            "Reassign those items first.",
+        )
+    db.delete(section)
+    db.commit()
+
+
+@router.post("/contract-sections/{sid}/subsections", status_code=201)
+def add_contract_subsection(
+    sid: int,
+    body: ContractSubsectionIn,
+    db: Session = Depends(get_db),
+):
+    section = find_contract_section(db, sid)
+    next_order = (
+        db.scalar(
+            select(func.max(ContractSubsection.sort_order)).where(
+                ContractSubsection.section_id == sid
+            )
+        )
+        or 0
+    ) + 1
+
+    subsection = ContractSubsection(
+        section_id=section.id,
+        number=body.number.strip(),
+        name=body.name.strip(),
+        description=(body.description or "").strip() or None,
+        sort_order=next_order,
+    )
+    db.add(subsection)
+    db.commit()
+    db.refresh(subsection)
+    return contract_subsection_row(subsection)
+
+
+@router.put("/contract-subsections/{ssid}")
+def update_contract_subsection(
+    ssid: int,
+    body: ContractSubsectionIn,
+    db: Session = Depends(get_db),
+):
+    subsection = find_contract_subsection(db, ssid)
+    subsection.number = body.number.strip()
+    subsection.name = body.name.strip()
+    subsection.description = (body.description or "").strip() or None
+    db.commit()
+    db.refresh(subsection)
+    return contract_subsection_row(subsection)
+
+
+@router.delete("/contract-subsections/{ssid}", status_code=204)
+def delete_contract_subsection(ssid: int, db: Session = Depends(get_db)):
+    subsection = find_contract_subsection(db, ssid)
+    assigned = db.scalar(
+        select(func.count())
+        .select_from(ProjectContractItem)
+        .where(ProjectContractItem.subsection_id == ssid)
+    ) or 0
+    if assigned:
+        raise HTTPException(
+            409,
+            f"Cannot delete this subsection: {assigned} item(s) are assigned to it. "
+            "Reassign those items first.",
+        )
+    db.delete(subsection)
     db.commit()
 
 
@@ -1787,8 +2002,23 @@ def snapshot_report_rates(
     )
 
     for line in equipment_lines:
+        # The price Admin recorded in the Equipment register comes first;
+        # the project rate list is the fallback.
+        register = (
+            db.get(EquipmentRegister, line.equipment_register_id)
+            if line.equipment_register_id
+            else None
+        )
+        priced = register_equipment_price(register) if register else None
+
+        if priced:
+            line.rate_snapshot, line.rate_unit = priced
+            line.rate_source = "approval_snapshot"
+            continue
+
         rate = equipment_rates.get(norm(line.name))
         line.rate_snapshot = int(rate.rate) if rate else None
+        line.rate_unit = "hour" if rate else None
         line.rate_source = "approval_snapshot" if rate else None
 
     material_lines = db.scalars(
@@ -1798,14 +2028,37 @@ def snapshot_report_rates(
     )
 
     for line in material_lines:
-        rate = (
-            material_rates.get(mkey(line.name, line.unit))
-            if line.kind == "received"
+        if line.kind != "received":
+            line.rate_snapshot = None
+            line.rate_source = None
+            continue
+
+        # The price Admin recorded in the Materials register comes first;
+        # the project rate list is the fallback.
+        register = (
+            db.get(MaterialRegister, line.material_register_id)
+            if line.material_register_id
             else None
         )
+        if register is not None and register.rate is not None:
+            line.rate_snapshot = round(float(register.rate))
+            line.rate_source = "approval_snapshot"
+            continue
 
+        rate = material_rates.get(mkey(line.name, line.unit))
         line.rate_snapshot = int(rate.rate) if rate else None
         line.rate_source = "approval_snapshot" if rate else None
+
+    # Subcontracted work is priced at the contract rate of its contracted item.
+    for line, contract_rate in db.execute(
+        select(ReportSubcontractWork, ProjectContractItem.rate)
+        .join(
+            ProjectContractItem,
+            ProjectContractItem.id == ReportSubcontractWork.contract_item_id,
+        )
+        .where(ReportSubcontractWork.report_id == report.id)
+    ).all():
+        line.rate_snapshot = contract_rate
 
 
 @router.post("/reports/{code}/approve")
@@ -1912,6 +2165,8 @@ def resubmit_report(
             409,
             "Only a returned report can be resubmitted.",
         )
+
+    ensure_one_report_per_day(db, r.project_id, r.site_id, r.report_date, r.supervisor_id, r.id)
 
     r.status = "Pending"
     r.return_note = None

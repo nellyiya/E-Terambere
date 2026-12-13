@@ -6,17 +6,18 @@ What counts:
   equipment      operating hours x the hire rate Admin recorded, from APPROVED reports (no rate recorded = no amount)
   materials      quantity RECEIVED x the unit rate Admin recorded, from APPROVED reports (materials used are tracked but are not a second cost)
   other          costs Admin entered by hand
-  subcontractors the dated cost records Admin entered (never the whole agreed amount)
+  subcontractors subcontracted work in APPROVED reports (quantity x the contract rate), plus any dated cost records Admin entered (never the whole agreed amount)
 """
 import calendar
 import re
 from collections import defaultdict
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Literal
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from .models import CostEntry, ProjectRate, Report, ReportEquipment, ReportMaterial, ReportWorker, Subcontractor, SubcontractorCost
+from .models import CostEntry, ProjectRate, Report, ReportEquipment, ReportMaterial, ReportSubcontractWork, ReportWorker, Subcontractor, SubcontractorCost, ProjectContractItem
 APPROVED = "Approved"
 CATEGORIES = ["equipment", "labour", "materials", "other", "subcontractors"]
 LABELS = {"equipment": "Equipment", "labour": "Casual Labour", "materials": "Material Costs", "other": "Other Costs", "subcontractors": "Subcontractors"}
@@ -26,6 +27,25 @@ def norm(s: str) -> str:  # "Excavator 320 (RAH993U)" and "Excavator320 RAH 993U
 
 def mkey(name: str, unit: str) -> str:
     return f"{norm(name)}|{unit.strip().lower()}"
+
+HOUR_UNITS = {"hour", "hours", "hr", "hrs", "h"}
+DAY_UNITS = {"day", "days"}
+
+def register_equipment_price(register) -> tuple[int, str] | None:
+    """(rate, "hour" | "day") from an equipment register row, or None when it
+    has no usable price. Only hour and day prices are understood."""
+    unit = (register.unit or "").strip().lower()
+    kind = "hour" if unit in HOUR_UNITS else "day" if unit in DAY_UNITS else None
+    if kind is None or register.unit_price is None:
+        return None
+    return round(float(register.unit_price)), kind
+
+def equipment_amount(hours, rate: int, unit: str | None) -> int:
+    """Hour-priced equipment: hours x rate. Day-priced equipment: one day's
+    rate for each report line where it worked (hours above 0)."""
+    if unit == "day":
+        return int(rate) if float(hours) > 0 else 0
+    return round(float(hours) * rate)
 
 def require_approved_report(db: Session, project_id: int) -> None:
     approved_report_id = db.scalar(
@@ -84,18 +104,19 @@ def cost_events(db: Session, pids: list[int] | None, d_from: date | None = None,
     if site_id: rc.append(Report.site_id == site_id)
     for d, pid, hc, wage in db.execute(select(Report.report_date, Report.project_id, ReportWorker.headcount, ReportWorker.daily_wage).join(ReportWorker, ReportWorker.report_id == Report.id).where(*rc)).all():
         ev.append((d, pid, "labour", hc * wage))
-    for d, pid, hours, rate in db.execute(
+    for d, pid, hours, rate, rate_unit in db.execute(
         select(
             Report.report_date,
             Report.project_id,
             ReportEquipment.hours,
             ReportEquipment.rate_snapshot,
+            ReportEquipment.rate_unit,
         )
         .join(ReportEquipment, ReportEquipment.report_id == Report.id)
         .where(*rc)
     ).all():
         if rate is not None:
-            ev.append((d, pid, "equipment", round(float(hours) * rate)))
+            ev.append((d, pid, "equipment", equipment_amount(hours, rate, rate_unit)))
 
     for d, pid, qty, rate in db.execute(
         select(
@@ -109,6 +130,34 @@ def cost_events(db: Session, pids: list[int] | None, d_from: date | None = None,
     ).all():
         if rate is not None:
             ev.append((d, pid, "materials", round(float(qty) * rate)))
+    # Subcontracted work: quantity x contract rate, but never more than the contract
+    # quantity of the item in total. Reports are walked in date order across ALL dates
+    # (so a period filter cannot change what counts), then filtered to the period.
+    sub_where = [Report.status == APPROVED]
+    if pids is not None: sub_where.append(Report.project_id.in_(pids))
+    used_qty: dict[int, Decimal] = defaultdict(Decimal)
+    for d, pid, sid, item_id, qty, rate, cap in db.execute(
+        select(
+            Report.report_date,
+            Report.project_id,
+            Report.site_id,
+            ReportSubcontractWork.contract_item_id,
+            ReportSubcontractWork.quantity,
+            ReportSubcontractWork.rate_snapshot,
+            ProjectContractItem.quantity,
+        )
+        .join(ReportSubcontractWork, ReportSubcontractWork.report_id == Report.id)
+        .join(ProjectContractItem, ProjectContractItem.id == ReportSubcontractWork.contract_item_id)
+        .where(*sub_where)
+        .order_by(Report.report_date, Report.id, ReportSubcontractWork.id)
+    ).all():
+        q = Decimal(str(qty))
+        if cap is not None:
+            q = max(Decimal("0"), min(q, Decimal(str(cap)) - used_qty[item_id]))
+        used_qty[item_id] += q
+        in_period = (not d_from or d >= d_from) and (not d_to or d <= d_to) and (not site_id or sid == site_id)
+        if in_period and rate is not None:
+            ev.append((d, pid, "subcontractors", int(round(q * Decimal(str(rate))))))
     oc = [CostEntry.report_id.is_(None)]
     if pids is not None: oc.append(CostEntry.project_id.in_(pids))
     if d_from: oc.append(CostEntry.cost_date >= d_from)

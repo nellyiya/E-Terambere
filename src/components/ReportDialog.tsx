@@ -5,10 +5,10 @@ import ConfirmDialog from './ConfirmDialog'
 import { errMsg } from '../lib/api'
 import { getProjectLaborCategories } from '../services/wages'
 import {
-  getEquipmentRegister, getMaterialRegister,
+  getContractItems, getContractSections, getEquipmentRegister, getMaterialRegister,
 } from '../services/managementApi'
 import {
-  createReport, getFilterData, getReport, getSuggestions, listBoq,
+  createReport, getFilterData, getFuelBalances, getReport, getSuggestions, listBoq, listReports,
   reportKeys, updateReport, uploadReportPhoto,
   type ReportDetail, type ReportInput, type RStatus,
 } from '../services/reportsApi'
@@ -35,6 +35,11 @@ type Eq = {
 }
 type Mat = { kind: 'received' | 'used'; registerId: string; name: string; qty: string; unit: string }
 type Wk = { role: string; count: string; wage: string }
+type SubLine = { contractItemId: string; quantity: string }
+
+// "0.2000000000" from the database shows as "0.2"
+const trimDec = (s: string) => (s.includes('.') ? s.replace(/\.?0+$/, '') : s)
+const validQty = (s: string) => /^\d+(\.\d+)?$/.test(s.trim()) && Number(s) > 0
 type Photo = { file: File; caption: string }
 
 const upd = <T,>(l: T[], set: (x: T[]) => void, i: number, p: Partial<T>) =>
@@ -228,6 +233,13 @@ function Form({
     })) ?? []
   )
 
+  const [subs, setSubs] = useState<SubLine[]>(
+    initial?.subcontractWork?.map(s => ({
+      contractItemId: String(s.contractItemId),
+      quantity: trimDec(s.quantity),
+    })) ?? []
+  )
+
   const [photos, setPhotos] = useState<Photo[]>([])
   const [touched, setTouched] = useState(false)
   const [warn, setWarn] = useState<string[] | null>(null)
@@ -242,6 +254,7 @@ function Form({
     eq,
     mats,
     wk,
+    subs,
     photos.map(p => [p.file.name, p.caption]),
   ])
 
@@ -265,11 +278,67 @@ function Form({
     enabled: !!v.project,
   })
 
+  // Opening fuel is typed only on a machine's first report. After that it is the previous closing balance.
+  const { data: fuelBalances = [], isLoading: fuelLoading } = useQuery({
+    queryKey: ['report-fuel-balances', v.project, v.date, code ?? 'new'],
+    queryFn: () => getFuelBalances(v.project, v.date, code),
+    enabled: !!v.project && !!v.date,
+    staleTime: 0,
+    refetchOnMount: 'always', // never show a balance from before the last save
+  })
+
+  const previousFor = (x: Eq) =>
+    x.registerId
+      ? fuelBalances.find(b => b.equipmentRegisterId === Number(x.registerId))
+      : fuelBalances.find(b => !b.equipmentRegisterId && b.name.trim().toLowerCase() === x.name.trim().toLowerCase())
+
+  const openingFor = (x: Eq): number => previousFor(x)?.openingBalance ?? num(x.opening)
+
   const { data: materialRegister = [], isLoading: materialsLoading, error: materialsError } = useQuery({
     queryKey: ['report-material-register', v.project],
     queryFn: () => getMaterialRegister(v.project),
     enabled: !!v.project,
   })
+
+  const { data: contractItems = [], isLoading: contractLoading, error: contractError } = useQuery({
+    queryKey: ['report-contract-items', v.project],
+    queryFn: () => getContractItems(v.project),
+    enabled: !!v.project,
+  })
+
+  const { data: contractSections = [] } = useQuery({
+    queryKey: ['report-contract-sections', v.project],
+    queryFn: () => getContractSections(v.project),
+    enabled: !!v.project,
+  })
+
+  // Contracted items grouped by section, so the same number in two sections is easy to tell apart.
+  const byNumber = (a: { item_no: string }, b: { item_no: string }) =>
+    a.item_no.localeCompare(b.item_no, undefined, { numeric: true })
+
+  const contractGroups = [
+    ...contractSections.map(s => ({
+      key: String(s.id),
+      label: `${s.number ? `${s.number}. ` : ''}${s.name}`,
+      items: contractItems.filter(i => i.section_id === s.id).sort(byNumber),
+    })),
+    {
+      key: 'none',
+      label: 'No section',
+      items: contractItems
+        .filter(i => i.section_id == null || !contractSections.some(s => s.id === i.section_id))
+        .sort(byNumber),
+    },
+  ].filter(g => g.items.length)
+
+  // BOQ items grouped by section for the same reason.
+  const boqGroups = Array.from(
+    boqItems.reduce((map, item) => {
+      const key = item.section_name ?? ''
+      map.set(key, [...(map.get(key) ?? []), item])
+      return map
+    }, new Map<string, typeof boqItems>())
+  )
 
   const { data: sg } = useQuery({
     queryKey: ['suggestions'],
@@ -283,6 +352,17 @@ function Form({
   })
 
   const sites = fd?.projects.find(p => p.id === v.project)?.sites ?? []
+
+  // One report per site, per supervisor, per day.
+  const supervisorName = fd?.supervisors.find(s => String(s.id) === v.supervisor)?.name
+  const { data: sameDay } = useQuery({
+    queryKey: ['reports', 'same-day', v.project, v.site, v.date],
+    queryFn: () => listReports(
+      { project: v.project, site: v.site, from: v.date, to: v.date, status: '', search: '' }, 1, 100,
+    ),
+    enabled: !!v.project && !!v.site && !!v.date,
+  })
+  const taken = sameDay?.rows.find(r => r.id !== code && !!supervisorName && r.supervisor === supervisorName)
 
   // Active categories belong to the selected project. Keep saved report roles
   // as fallback options when a category has since been deactivated or renamed.
@@ -327,6 +407,14 @@ function Form({
     (!x.registerId && x.name.trim().length < 2) || !(num(x.qty) >= 0)
   )) {
     e.mats = 'Select a registered material and enter a valid quantity.'
+  }
+  if (subs.some(s =>
+    (s.contractItemId || s.quantity.trim()) &&
+    (!s.contractItemId || !validQty(s.quantity))
+  )) {
+    e.subs = 'Each subcontract row needs an item and a quantity greater than zero.'
+  } else if (new Set(subs.map(s => s.contractItemId).filter(Boolean)).size !== subs.filter(s => s.contractItemId).length) {
+    e.subs = 'Each contracted item can be used only once per report.'
   }
   if (wk.some(w =>
     w.role.trim().length < 2 ||
@@ -398,7 +486,7 @@ function Form({
 
       equipment: eq.map(x => {
         const registered = equipmentRegister.find(r => String(r.id) === x.registerId)
-        const opening = num(x.opening)
+        const opening = openingFor(x)
         const received = num(x.received)
         const used = num(x.used)
         return {
@@ -433,6 +521,13 @@ function Form({
         dailyWage: num(w.wage),
       })),
 
+      subcontractWork: subs
+        .filter(s => s.contractItemId && s.quantity.trim())
+        .map(s => ({
+          contractItemId: Number(s.contractItemId),
+          quantity: s.quantity.trim(),
+        })),
+
       work: boq
         .filter(w => w.boqItemId && w.quantity.trim())
         .map(w => ({
@@ -446,7 +541,7 @@ function Form({
     ev.preventDefault()
     setTouched(true)
 
-    if (Object.keys(e).length) return
+    if (Object.keys(e).length || taken) return
 
     m.reset()
     setAsk('save')
@@ -457,7 +552,7 @@ function Form({
     : onClose()
 
   const set = (k: keyof typeof v, val: string) => {
-    if (k === 'project' && val !== v.project) setBoq([])
+    if (k === 'project' && val !== v.project) { setBoq([]); setSubs([]) }
     setV(p => ({
       ...p,
       [k]: val,
@@ -559,6 +654,11 @@ function Form({
                   className={`${cls} ${inputError('date')}`}
                 />
                 <Err k="date" />
+                {taken && (
+                  <p className="mt-1 text-xs text-red-600">
+                    {supervisorName} already has a report for this site on this date ({taken.id}).
+                  </p>
+                )}
               </Field>
 
               <Field label="Work started">
@@ -613,10 +713,14 @@ function Form({
                     onChange={ev => upd(boq, setBoq, i, { boqItemId: ev.target.value })}
                     className={cls}>
                     <option value="">Select BOQ item...</option>
-                    {boqItems.map(item => (
-                      <option key={item.id} value={String(item.id)}>
-                        {item.item_no} · {item.description} ({item.unit})
-                      </option>
+                    {boqGroups.map(([label, list]) => (
+                      <optgroup key={label || 'none'} label={label || 'No section'}>
+                        {list.map(item => (
+                          <option key={item.id} value={String(item.id)}>
+                            {item.item_no} · {item.description} ({item.unit})
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                   </select>
                 </Field>
@@ -629,6 +733,58 @@ function Form({
               </div>
             ))}
             <Err k="boq" />
+          </Section>
+
+          <Section
+            title="Subcontracted Work" icon={ClipboardList}
+            subtitle="Select the project's contracted items and enter the quantity done"
+            add="Add subcontract item"
+            onAdd={() => setSubs([...subs, { contractItemId: '', quantity: '' }])}
+          >
+            {contractLoading && subs.length > 0 && <p className="text-sm text-slate-500">Loading contracted items...</p>}
+            {contractError && <p className="text-sm text-red-600">Could not load the contracted items.</p>}
+            {!contractLoading && !contractError && contractItems.length === 0 && subs.length > 0 && (
+              <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
+                No contracted items are registered for this project yet. Add them on the Subcontractors page.
+              </p>
+            )}
+            {subs.map((s, i) => {
+              const picked = contractItems.find(item => String(item.id) === s.contractItemId)
+              return (
+                <div key={i} className="mt-3 grid grid-cols-1 items-end gap-2 rounded-2xl border border-slate-200 bg-slate-50/50 p-4 sm:grid-cols-[minmax(0,1fr)_180px_auto]">
+                  <Field label={`Contracted item ${i + 1}`}>
+                    <select value={s.contractItemId}
+                      onChange={ev => upd(subs, setSubs, i, { contractItemId: ev.target.value })}
+                      className={cls}>
+                      <option value="">Select contracted item...</option>
+                      {contractGroups.map(g => (
+                        <optgroup key={g.key} label={g.label}>
+                          {g.items.map(item => (
+                            <option key={item.id} value={String(item.id)}
+                              disabled={subs.some((x, j) => j !== i && x.contractItemId === String(item.id))}>
+                              {item.item_no} · {item.description} ({item.unit})
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label={`Quantity done${picked ? ` (${picked.unit})` : ''}`}>
+                    <input type="text" inputMode="decimal" value={s.quantity}
+                      onChange={ev => upd(subs, setSubs, i, { quantity: ev.target.value })}
+                      className={cls} placeholder="e.g. 0.2" />
+                  </Field>
+                  <Remove onClick={() => drop(subs, setSubs, i)} />
+                  {picked && (
+                    <p className="text-xs text-slate-500 sm:col-span-3">
+                      Contract rate {trimDec(picked.rate)} RWF per {picked.unit} · contracted quantity {trimDec(picked.quantity)}.
+                      The cost is counted when this report is approved.
+                    </p>
+                  )}
+                </div>
+              )
+            })}
+            <Err k="subs" />
           </Section>
 
           <Section
@@ -667,6 +823,7 @@ function Form({
                           const r = equipmentRegister.find(item => String(item.id) === ev.target.value)
                           upd(eq, setEq, i, {
                             registerId: ev.target.value,
+                            opening: '0',
                             name: r ? `${r.name} / ${r.plate_no}` : x.name,
                           })
                         }} className={cls}>
@@ -701,8 +858,14 @@ function Form({
                   )}
                   <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-4">
                     <Field label="Opening balance (L)">
-                      <input type="number" min="0" step="any" value={x.opening}
-                        onChange={ev => upd(eq, setEq, i, { opening: ev.target.value })} className={cls} />
+                      <input type="number" min="0" step="any"
+                        readOnly={fuelLoading || !x.name || !!previousFor(x)}
+                        value={fuelLoading || !x.name ? '' : previousFor(x)?.openingBalance ?? x.opening}
+                        onChange={ev => upd(eq, setEq, i, { opening: ev.target.value })}
+                        className={`${cls} ${fuelLoading || !x.name || previousFor(x) ? 'cursor-not-allowed bg-slate-100 text-slate-600' : ''}`} />
+                      <span className="mt-1 block text-[11px] text-slate-400">
+                        {!x.name ? 'Select equipment first' : fuelLoading ? 'Loading...' : previousFor(x) ? 'From the previous report' : 'No earlier report: enter the opening fuel'}
+                      </span>
                     </Field>
                     <Field label="Fuel received (L)">
                       <input type="number" min="0" step="any" value={x.received}
@@ -715,7 +878,7 @@ function Form({
                     <div className="rounded-xl bg-brand/5 p-3">
                       <p className="text-xs font-medium text-brand">Closing balance</p>
                       <p className="mt-2 text-sm font-semibold text-brand">
-                        {num(x.opening) + num(x.received) - num(x.used)} L
+                        {openingFor(x) + num(x.received) - num(x.used)} L
                       </p>
                       <p className="mt-1 text-xs text-brand">Opening + Received − Used</p>
                     </div>
@@ -983,7 +1146,7 @@ function Form({
             </button>
 
             <button
-              disabled={m.isPending}
+              disabled={m.isPending || !!taken}
               className="rounded-full bg-brand px-6 py-2.5 text-sm font-medium text-white shadow-sm transition hover:opacity-90 disabled:opacity-60"
             >
               {m.isPending ? 'Saving...' : code ? 'Save changes' : 'Add report'}

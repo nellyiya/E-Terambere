@@ -65,6 +65,16 @@ NEW_COLUMNS = {
     "material_register": [
         ("rate", "NUMERIC NOT NULL DEFAULT 0"),
     ],
+    "project_contract_items": [
+        (
+            "section_id",
+            "INTEGER REFERENCES contract_sections(id) ON DELETE SET NULL",
+        ),
+        (
+            "subsection_id",
+            "INTEGER REFERENCES contract_subsections(id) ON DELETE SET NULL",
+        ),
+    ],
     "boq_sections": [
         ("number", "VARCHAR(30) NOT NULL DEFAULT ''"),
     ],
@@ -106,6 +116,7 @@ NEW_COLUMNS = {
         ("fuel_opening", "NUMERIC(10,2)"),
         ("rate_snapshot", "BIGINT"),
         ("rate_source", "VARCHAR(24)"),
+        ("rate_unit", "VARCHAR(10)"),
         ("equipment_register_id", "INTEGER REFERENCES equipment_register(id) ON DELETE SET NULL"),
     ],
     "report_materials": [
@@ -309,6 +320,87 @@ def migrate_boq_item_no_to_text():
         )
 
 
+def backfill_register_rates():
+    """Price report lines that were approved before the registers' prices were
+    used for costing. Only unpriced lines linked to a register item with a
+    usable price are touched; priced lines are never changed."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+    from .costing import APPROVED, register_equipment_price
+
+    changed = 0
+    with Session(engine) as db:
+        for line, register in db.execute(
+            select(models.ReportEquipment, models.EquipmentRegister)
+            .join(models.EquipmentRegister, models.EquipmentRegister.id == models.ReportEquipment.equipment_register_id)
+            .join(models.Report, models.Report.id == models.ReportEquipment.report_id)
+            .where(models.Report.status == APPROVED, models.ReportEquipment.rate_snapshot.is_(None))
+        ).all():
+            priced = register_equipment_price(register)
+            if priced:
+                line.rate_snapshot, line.rate_unit = priced
+                line.rate_source = "legacy_estimate"
+                changed += 1
+
+        for line, register in db.execute(
+            select(models.ReportMaterial, models.MaterialRegister)
+            .join(models.MaterialRegister, models.MaterialRegister.id == models.ReportMaterial.material_register_id)
+            .join(models.Report, models.Report.id == models.ReportMaterial.report_id)
+            .where(
+                models.Report.status == APPROVED,
+                models.ReportMaterial.kind == "received",
+                models.ReportMaterial.rate_snapshot.is_(None),
+            )
+        ).all():
+            if register.rate is not None:
+                line.rate_snapshot = round(float(register.rate))
+                line.rate_source = "legacy_estimate"
+                changed += 1
+
+        db.commit()
+
+    if changed:
+        print(f"Database migration: priced {changed} approved report line(s) from the registers.")
+
+
+def migrate_item_no_not_unique():
+    """Allow the same item number more than once in a project.
+
+    Older databases have a unique constraint on (project_id, item_no) for
+    contract items and BOQ items. Drop it if present. BOQ duplicates are
+    still blocked inside one section by the application code.
+    """
+    if engine.dialect.name != "postgresql":
+        return
+
+    target = {"project_id", "item_no"}
+
+    for table in ("project_contract_items", "boq_items"):
+        inspector = inspect(engine)
+        if table not in inspector.get_table_names():
+            continue
+
+        dropped = False
+
+        for constraint in inspector.get_unique_constraints(table):
+            if set(constraint["column_names"]) == target and constraint.get("name"):
+                with engine.begin() as connection:
+                    connection.execute(text(
+                        f'ALTER TABLE {table} DROP CONSTRAINT "{constraint["name"]}"'
+                    ))
+                print(f"Database migration: dropped {table}.{constraint['name']}")
+                dropped = True
+
+        if dropped:
+            inspector = inspect(engine)
+
+        for index in inspector.get_indexes(table):
+            if index.get("unique") and set(index["column_names"]) == target:
+                with engine.begin() as connection:
+                    connection.execute(text(f'DROP INDEX IF EXISTS "{index["name"]}"'))
+                print(f"Database migration: dropped unique index {index['name']}")
+
+
 def migrate_boq_bills():
     """Assign existing BOQ items to bills without changing tender codes."""
     with engine.begin() as connection:
@@ -483,6 +575,8 @@ async def lifespan(_: FastAPI):
     ensure_columns()
     migrate_project_labor_categories()
     migrate_boq_item_no_to_text()
+    migrate_item_no_not_unique()
+    backfill_register_rates()
 
     # migrate_boq_bills() remains disabled:
     # tender BOQ items are not grouped into Bills.

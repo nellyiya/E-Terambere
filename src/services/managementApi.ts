@@ -1,4 +1,4 @@
-﻿
+
 import { api } from '../lib/api'
 
 export type PeriodKey = 'all' | 'this_week' | 'this_month' | 'last_month' | 'last_2_months' | 'custom'
@@ -178,10 +178,14 @@ export interface ProjectContractItem {
   quantity: string
   rate: string
   amount: string
+  section_id: number | null
+  subsection_id: number | null
 }
 
 export interface ProjectContractItemInput {
   item_no: string
+  section_id?: number | null
+  subsection_id?: number | null
   description: string
   unit: ContractItemUnit
   quantity: string
@@ -205,6 +209,70 @@ export const updateContractItem = async (
 
 export const deleteContractItem = async (itemId: number) => {
   await api.delete(`/contract-items/${itemId}`)
+}
+
+// ------------------------------------------------------------
+// Contract sections and subsections (belong to the project)
+
+export interface ContractSubsection {
+  id: number
+  number: string
+  name: string
+  description: string | null
+  sortOrder: number
+}
+
+export interface ContractSection extends ContractSubsection {
+  subsections: ContractSubsection[]
+}
+
+interface RawContractSubsection {
+  id: number
+  number?: string | null
+  name: string
+  description: string | null
+  sort_order: number
+}
+
+interface RawContractSection extends RawContractSubsection {
+  subsections?: RawContractSubsection[]
+}
+
+const mapContractSub = (s: RawContractSubsection): ContractSubsection => ({
+  id: s.id,
+  number: s.number ?? '',
+  name: s.name,
+  description: s.description,
+  sortOrder: s.sort_order,
+})
+
+export const getContractSections = async (code: string): Promise<ContractSection[]> =>
+  ((await api.get(`/projects/${code}/contract-sections`)).data as RawContractSection[])
+    .map(s => ({
+      ...mapContractSub(s),
+      subsections: (s.subsections ?? []).map(mapContractSub),
+    }))
+
+type StructureInput = { number?: string; name: string; description: string | null }
+
+export const createContractSection = async (code: string, data: StructureInput) =>
+  (await api.post(`/projects/${code}/contract-sections`, data)).data
+
+export const createContractSubsection = async (sectionId: number, data: StructureInput) =>
+  (await api.post(`/contract-sections/${sectionId}/subsections`, data)).data
+
+export const updateContractSection = async (sectionId: number, data: StructureInput) =>
+  (await api.put(`/contract-sections/${sectionId}`, data)).data
+
+export const updateContractSubsection = async (subsectionId: number, data: StructureInput) =>
+  (await api.put(`/contract-subsections/${subsectionId}`, data)).data
+
+export const deleteContractSection = async (sectionId: number) => {
+  await api.delete(`/contract-sections/${sectionId}`)
+}
+
+export const deleteContractSubsection = async (subsectionId: number) => {
+  await api.delete(`/contract-subsections/${subsectionId}`)
 }
 
 // ------------------------------------------------------------

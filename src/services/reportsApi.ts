@@ -136,6 +136,7 @@ export interface EquipmentLine {
   fuelUsed: number
   fuelBalance: number
   rateSnapshot?: number | null
+  rateUnit?: 'hour' | 'day' | null
   rateSource?: string | null
 }
 
@@ -153,6 +154,18 @@ export interface WorkerLine {
   role: string
   headcount: number
   dailyWage: number
+}
+
+export interface SubcontractWorkLine {
+  id: number
+  contractItemId: number
+  itemNo: string
+  description: string
+  unit: string
+  quantity: string
+  rate: string
+  amount: string
+  contractedQuantity: string
 }
 
 export interface ReportDetail {
@@ -177,6 +190,7 @@ export interface ReportDetail {
   equipment: EquipmentLine[]
   materials: MaterialLine[]
   workers: WorkerLine[]
+  subcontractWork: SubcontractWorkLine[]
 
   work: {
     id: number
@@ -282,6 +296,7 @@ export const getReport = async (code: string): Promise<ReportDetail> => {
         trips_sand?: number
         trips_stones?: number
         rate_snapshot?: number | null
+        rate_unit?: 'hour' | 'day' | null
         rate_source?: string | null
       }) => ({
         kind: e.kind ?? 'Machine',
@@ -296,6 +311,7 @@ export const getReport = async (code: string): Promise<ReportDetail> => {
         fuelUsed: e.fuel_used,
         fuelBalance: e.fuel_balance,
         rateSnapshot: e.rate_snapshot ?? null,
+        rateUnit: e.rate_unit ?? null,
         rateSource: e.rate_source ?? null,
       }),
     ),
@@ -329,6 +345,30 @@ export const getReport = async (code: string): Promise<ReportDetail> => {
         dailyWage: w.daily_wage,
       }),
     ),
+
+    subcontractWork: (d.subcontract_work ?? []).map(
+      (s: {
+        id: number
+        contract_item_id: number
+        item_no: string
+        description: string
+        unit: string
+        quantity: string
+        rate: string
+        amount: string
+        contracted_quantity: string
+      }) => ({
+        id: s.id,
+        contractItemId: s.contract_item_id,
+        itemNo: String(s.item_no),
+        description: s.description,
+        unit: s.unit,
+        quantity: String(s.quantity),
+        rate: String(s.rate),
+        amount: String(s.amount),
+        contractedQuantity: String(s.contracted_quantity),
+      }),
+    ),
   }
 }
 
@@ -352,6 +392,13 @@ export interface ReportInput {
   work: {
     boqItemId: number
     quantity: number
+  }[]
+
+  // Subcontracted work, picked from the project's contracted items.
+  // Quantities are decimal strings so they are sent exactly as typed.
+  subcontractWork?: {
+    contractItemId: number
+    quantity: string
   }[]
 }
 
@@ -406,6 +453,11 @@ const body = (d: ReportInput) => ({
     headcount: w.headcount,
     daily_wage: w.dailyWage,
   })),
+
+  subcontract_work: (d.subcontractWork ?? []).map((s) => ({
+    contract_item_id: s.contractItemId,
+    quantity: s.quantity,
+  })),
 })
 
 export interface ReportSaveResponse {
@@ -423,6 +475,33 @@ export const updateReport = async (
   d: ReportInput,
 ): Promise<ReportSaveResponse> =>
   (await api.put(`/reports/${code}`, body(d))).data
+
+// Closing fuel balance per machine = the opening balance of that machine's next report.
+// Pass the code of the report being edited so it never counts as its own previous report.
+export interface FuelBalance {
+  equipmentRegisterId: number | null
+  name: string
+  openingBalance: number
+}
+
+export const getFuelBalances = async (
+  project: string,
+  asOf: string,
+  exclude?: string,
+): Promise<FuelBalance[]> => {
+  const { data } = await api.get(`/projects/${project}/fuel-balances`, {
+    params: { as_of: asOf || undefined, exclude: exclude || undefined },
+  })
+  return (data as {
+    equipment_register_id: number | null
+    name: string
+    opening_balance: number
+  }[]).map(b => ({
+    equipmentRegisterId: b.equipment_register_id,
+    name: b.name,
+    openingBalance: Number(b.opening_balance),
+  }))
+}
 
 export const getSuggestions = async () =>
   (await api.get('/suggestions')).data as {
@@ -483,6 +562,8 @@ export const listBoq = async (code: string) =>
     description: string
     unit: string
     rate: number
+    section_name?: string | null
+    subsection_name?: string | null
   }[]
 
 export const uploadReportPhoto = async (
