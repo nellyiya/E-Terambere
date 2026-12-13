@@ -388,6 +388,12 @@ def boq_item_no_locked(db: Session, bid: int) -> bool:
     return bool(has_report or has_manual_verification)
 
 
+def plain(value) -> str:
+    """A number as plain text. str() can give "0E-10", which the pages cannot read."""
+    text = format(Decimal(str(value)), "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
 def boq_out(
     db: Session,
     item: BoqItem,
@@ -409,16 +415,16 @@ def boq_out(
         item_no=str(item.item_no),
         description=item.description,
         unit=item.unit,
-        rate=str(rate),
-        quantity=str(quantity) if quantity is not None else None,
+        rate=plain(rate),
+        quantity=plain(quantity) if quantity is not None else None,
         section_id=item.section_id,
         subsection_id=item.subsection_id,
         section_name=section.name if section else None,
         subsection_name=subsection.name if subsection else None,
-        quantity_done=str(done),
-        amount_done=str(done * rate),
-        verified_quantity=str(verified_done),
-        verified_amount=str(verified_done * rate),
+        quantity_done=plain(done),
+        amount_done=plain(done * rate),
+        verified_quantity=plain(verified_done),
+        verified_amount=plain(verified_done * rate),
         reports=reports,
     )
 
@@ -1574,11 +1580,11 @@ def report_detail(db: Session, r: Report, base: str = "") -> dict:
             item_no=item_no,
             description=description,
             unit=unit,
-            rate=str(rate_decimal),
-            quantity=str(reported),
-            amount=str(reported * rate_decimal),
-            verified_quantity=str(verified),
-            remaining_quantity=str(remaining),
+            rate=plain(rate_decimal),
+            quantity=plain(reported),
+            amount=plain(reported * rate_decimal),
+            verified_quantity=plain(verified),
+            remaining_quantity=plain(remaining),
             verification_history=[
                 dict(
                     id=v.id,
@@ -1648,7 +1654,7 @@ def report_detail(db: Session, r: Report, base: str = "") -> dict:
                 subsection_id=item.subsection_id,
                 quantity=str(line.quantity),
                 rate=str(line.rate_snapshot if line.rate_snapshot is not None else item.rate),
-                amount=str(line.quantity * (line.rate_snapshot if line.rate_snapshot is not None else item.rate)),
+                amount=plain(line.quantity * (line.rate_snapshot if line.rate_snapshot is not None else item.rate)),
                 contracted_quantity=str(item.quantity),
             )
             for line, item in db.execute(
