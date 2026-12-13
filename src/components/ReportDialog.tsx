@@ -19,6 +19,13 @@ const GRAD = 'linear-gradient(145deg, #2fae9d 0%, #1c8578 52%, #0f4a43 100%)'
 const rwf = (n: number) => new Intl.NumberFormat('en-US').format(n) + ' RWF'
 const num = (s: string) => s.trim() === '' ? 0 : Number(s)
 
+// Diesel is entered once, on the machine. The Mazout material line is added automatically.
+// If the material register gets an `is_fuel` flag, it is used; otherwise the name is matched.
+const FUEL_NAME = /mazout|diesel/i
+const isFuelName = (s?: string | null) => !!s && FUEL_NAME.test(s)
+const isFuel = (r: { description: string }) =>
+  (r as { is_fuel?: boolean }).is_fuel === true || isFuelName(r.description)
+
 type Oc = { name: string; description: string; unit: string; quantity: string; rate: string }
 const COST_UNITS = ['m', 'm2', 'm3', 'kg', 'Ls', 'pcs']
 type Act = { description: string; quantity: string; location: string }
@@ -217,8 +224,9 @@ function Form({
     })) ?? []
   )
 
+  // Saved Mazout lines are dropped here: they are rebuilt from the machines' "Fuel received".
   const [mats, setMats] = useState<Mat[]>(
-    initial?.materials?.map(m => ({
+    initial?.materials?.filter(m => !isFuelName(m.name)).map(m => ({
       kind: m.kind,
       registerId: m.materialRegisterId ? String(m.materialRegisterId) : '',
       name: m.name,
@@ -312,6 +320,11 @@ function Form({
     queryFn: () => getMaterialRegister(v.project),
     enabled: !!v.project,
   })
+
+  // Diesel received on machines becomes the Mazout line in Materials Received.
+  const fuelItem = materialRegister.find(isFuel)
+  const fuelLitres = eq.reduce((a, x) => a + (num(x.received) > 0 ? num(x.received) : 0), 0)
+  const stockMaterials = materialRegister.filter(r => !isFuel(r))
 
   const { data: contractItems = [], isLoading: contractLoading, error: contractError } = useQuery({
     queryKey: ['report-contract-items', v.project],
@@ -421,6 +434,9 @@ function Form({
   )) {
     e.mats = 'Select a registered material and enter a valid quantity.'
   }
+  if (fuelLitres > 0 && !materialsLoading && !materialsError && !fuelItem) {
+    e.fuel = 'Diesel was received, but Mazout is not in this project\'s Materials register. Add it on the Materials page first.'
+  }
   if (subs.some(s =>
     (s.contractItemId || s.quantity.trim()) &&
     (!s.contractItemId || !validQty(s.quantity))
@@ -524,16 +540,26 @@ function Form({
         }
       }),
 
-      materials: mats.map(x => {
-        const registered = materialRegister.find(r => String(r.id) === x.registerId)
-        return {
-          kind: x.kind,
-          materialRegisterId: x.registerId ? Number(x.registerId) : null,
-          name: registered?.description ?? x.name.trim(),
-          quantity: num(x.qty),
-          unit: registered?.unit ?? x.unit.trim(),
-        }
-      }),
+      materials: [
+        ...mats.map(x => {
+          const registered = materialRegister.find(r => String(r.id) === x.registerId)
+          return {
+            kind: x.kind,
+            materialRegisterId: x.registerId ? Number(x.registerId) : null,
+            name: registered?.description ?? x.name.trim(),
+            quantity: num(x.qty),
+            unit: registered?.unit ?? x.unit.trim(),
+          }
+        }),
+        // Automatic Mazout line, from the machines' fuel received.
+        ...(fuelLitres > 0 && fuelItem ? [{
+          kind: 'received' as const,
+          materialRegisterId: fuelItem.id,
+          name: fuelItem.description,
+          quantity: fuelLitres,
+          unit: fuelItem.unit,
+        }] : []),
+      ],
 
       costs: oc.map(x => ({
         category: x.name.trim(),
@@ -930,7 +956,20 @@ function Form({
             >
               {materialsLoading && <p className="text-sm text-slate-500">Loading materials register...</p>}
               {materialsError && <p className="text-sm text-red-600">Could not load materials register.</p>}
-              {mats.filter(x => x.kind === kind).length === 0 && (
+              {kind === 'received' && fuelLitres > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-brand/25 bg-brand/5 p-4">
+                  <div>
+                    <p className="text-sm font-semibold text-brand">
+                      {fuelItem?.description ?? 'Mazout'}: {trimDec(String(fuelLitres))} {fuelItem?.unit ?? 'L'}
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      Added automatically from the "Fuel received" on the equipment above. Do not enter it again here.
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-white px-3 py-1 text-xs font-medium text-slate-500">Automatic</span>
+                </div>
+              )}
+              {mats.filter(x => x.kind === kind).length === 0 && !(kind === 'received' && fuelLitres > 0) && (
                 <p className="text-xs text-slate-400">No materials {kind} added.</p>
               )}
               {mats.map((x, i) => {
@@ -953,8 +992,11 @@ function Form({
                             })
                           }} className={cls}>
                           <option value="">Select material...</option>
-                          {materialRegister.map(r => (
-                            <option key={r.id} value={String(r.id)}>{r.description} ({r.unit})</option>
+                          {stockMaterials.map(r => (
+                            <option key={r.id} value={String(r.id)}
+                              disabled={mats.some((y, j) => j !== i && y.kind === kind && y.registerId === String(r.id))}>
+                              {r.description} ({r.unit})
+                            </option>
                           ))}
                         </select>
                       </Field>
@@ -972,10 +1014,16 @@ function Form({
                       </Field>
                     </div>
                     <Remove onClick={() => drop(mats, setMats, i)} />
+                    {kind === 'used' && x.registerId && mats.some(y => y.kind === 'received' && y.registerId === x.registerId) && (
+                      <p className="w-full text-xs text-slate-500">
+                        This material is also in Materials Received. The cost is counted once, from Received. Used is only for stock tracking, so you can remove this line if you don't need it.
+                      </p>
+                    )}
                   </div>
                 )
               })}
               <Err k="mats" />
+              {kind === 'received' && <Err k="fuel" />}
             </Section>
           ))}
 
