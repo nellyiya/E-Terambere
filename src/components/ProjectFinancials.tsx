@@ -163,13 +163,13 @@ export default function ProjectFinancials({
     <div className="space-y-4">
       {filterBar}
 
-      <section className={`card-shadow grid gap-6 rounded-3xl border border-slate-200 bg-white p-6 sm:grid-cols-2 ${showProfit ? 'lg:grid-cols-5' : ''}`}>
-        <Metric icon={Wallet} label="Contract value" value={rwf(contract)} />
-        <Metric icon={Receipt} label={showProfit ? 'Total cost of sales' : `${catLabel} cost`} value={rwf(cost)} />
-        {showProfit && <Metric icon={TrendingUp} label="Turnover (Revenue Earned)" value={rwf(turnover)} />}
-        {showProfit && <Metric icon={Coins} label={profit < 0 ? 'Gross loss' : 'Gross profit'} value={rwf(Math.abs(profit))} tone={tone} />}
-        {showProfit && <Metric icon={Percent} label="Gross profit margin" value={`${margin.toFixed(1)}%`} tone={tone} />}
-      </section>
+      <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${showProfit ? 'lg:grid-cols-3 2xl:grid-cols-5' : ''}`}>
+        <Metric tint={0} icon={Wallet} label="Contract value" value={rwf(contract)} />
+        <Metric tint={1} icon={Receipt} label={showProfit ? 'Total cost of sales' : `${catLabel} cost`} value={rwf(cost)} />
+        {showProfit && <Metric tint={2} icon={TrendingUp} label="Turnover (Revenue Earned)" value={rwf(turnover)} />}
+        {showProfit && <Metric tint={3} icon={Coins} label={profit < 0 ? 'Gross loss' : 'Gross profit'} value={rwf(Math.abs(profit))} tone={tone} />}
+        {showProfit && <Metric tint={4} icon={Percent} label="Gross profit margin" value={`${margin.toFixed(1)}%`} tone={tone} />}
+      </div>
 
       <Panel title="Cost breakdown" icon={Receipt} aside="Share of total cost of sales">
         <table className="w-full">

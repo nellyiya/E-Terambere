@@ -32,14 +32,37 @@ export function Panel({ title, aside, icon, className = '', children }: {
   )
 }
 
-export function Metric({ icon, label, value, tone }: { icon: LucideIcon; label: string; value: string; tone?: string }) {
+// Soft tints of the brand teal, one per card (like the pastel stat cards in the reference design).
+const TINTS = [
+  'linear-gradient(135deg, #eaf7f4 0%, #d4efe8 100%)',
+  'linear-gradient(135deg, #eef8f1 0%, #d8f0df 100%)',
+  'linear-gradient(135deg, #e7f4f6 0%, #cfe9ee 100%)',
+  'linear-gradient(135deg, #e9f6ee 0%, #cbeed8 100%)',
+  'linear-gradient(135deg, #edf6f4 0%, #d6e9e5 100%)',
+]
+
+export function Metric({ icon, label, value, tone, tint = 0 }: { icon: LucideIcon; label: string; value: string; tone?: string; tint?: number }) {
+  // "2,457,627,119 RWF" -> big number + small unit
+  const m = value.match(/^(.*?)\s*(RWF|%)$/)
+  const num = m ? m[1] : value
+  const unit = m ? m[2] : ''
   return (
-    <div className="min-w-0">
-      <div className="flex items-center gap-2.5">
-        <IconCircle icon={icon} size="sm" />
-        <p className="text-xs font-semibold text-slate-600">{label}</p>
+    <div
+      style={{ background: TINTS[tint % TINTS.length] }}
+      className="card-shadow relative overflow-hidden rounded-3xl border border-white/70 p-5 transition duration-300 hover:-translate-y-0.5 hover:shadow-lg"
+    >
+      <span className="pointer-events-none absolute -right-8 -top-8 h-28 w-28 rounded-full bg-white/50" />
+      <span className="pointer-events-none absolute -bottom-10 right-6 h-20 w-20 rounded-full bg-white/30" />
+      <div className="relative flex items-center gap-3.5">
+        <IconCircle icon={icon} />
+        <div className="min-w-0">
+          <p className="text-xs leading-tight text-slate-600">{label}</p>
+          <p className={`tnum mt-1 flex flex-wrap items-baseline gap-1.5 text-xl font-bold ${tone ?? 'text-brand'}`}>
+            <span className="break-all">{num}</span>
+            {unit && <span className="text-xs font-medium text-slate-500">{unit}</span>}
+          </p>
+        </div>
       </div>
-      <p className={`tnum mt-2.5 break-words text-xl font-bold ${tone ?? 'text-brand'}`}>{value}</p>
     </div>
   )
 }
