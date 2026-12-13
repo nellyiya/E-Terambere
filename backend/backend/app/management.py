@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .admin import ensure_one_report_per_day, fin_progress, find_project, find_report, log_event
+from .admin import ensure_one_report_per_day, fin_progress, find_project, find_report, log_event, stats
 from .auth import admin_only
 from .costing import (
     APPROVED,
@@ -2316,16 +2316,16 @@ def project_progress(
         ).all()
     }
 
-    # Financial progress uses the same recorded-cost source as the project list.
+    # Recorded costs (shown next to turnover; no longer the basis of financial progress).
     events = cost_events(db, [p.id])
     total_costs = sum(
         amt for _, _, _, amt in events
     )
 
-    fin_pct = fin_progress(
-        p.contract_value,
-        total_costs,
-    )
+    # Financial progress = turnover (revenue earned) / contract value.
+    # Same turnover figure as the project list and the Overview page.
+    turnover = stats(db, [p.id])[p.id]["earned"]
+    fin_pct = fin_progress(p.contract_value, turnover)
 
     return {
         "contract_value": p.contract_value,
@@ -2346,9 +2346,10 @@ def project_progress(
             ),
         },
         "financial": {
+            "turnover": int(round(turnover)),
             "total_costs": total_costs,
             "budget": p.contract_value,
-            "remaining": p.contract_value - total_costs,
+            "remaining": p.contract_value - int(round(turnover)),
             "pct": fin_pct,
         },
     }

@@ -124,10 +124,10 @@ def physical_progress(start_date: date | None, end_date: date | None, on: date |
 
     return round(elapsed_days * 100 / total_days, 6)
 
-def fin_progress(contract: int, spent: int) -> float:
-    """Financial progress: recorded costs as a share of the contract value, in percent.
-    Not capped: 120 means the project has spent 20% more than the contract value, and that must stay visible."""
-    return round(spent * 100 / contract, 6) if contract else 0.0
+def fin_progress(contract: int, earned: int) -> float:
+    """Financial progress: turnover (revenue earned) as a share of the contract value, in percent.
+    Pass stats()[id]["earned"], NOT the recorded costs. Costs are shown separately as 'spent'."""
+    return round(float(earned) * 100 / contract, 1) if contract else 0.0
 
 def stats(db: Session, ids: list[int]) -> dict[int, dict]:
     if not ids:
@@ -182,7 +182,7 @@ def stats(db: Session, ids: list[int]) -> dict[int, dict]:
 
 def project_out(p: Project, s: dict) -> dict:
     return dict(id=p.code, name=p.name, project_type=p.project_type, client=p.client, consultant=p.consultant, location=p.location or p.district, start_date=p.start_date, end_date=p.end_date,
-                duration_days=(p.end_date - p.start_date).days if p.start_date and p.end_date else None, status=p.status, contract_value=p.contract_value, progress=physical_progress(p.start_date, p.end_date), financial_progress=fin_progress(p.contract_value, s["spent"]), spent=s["spent"],
+                duration_days=(p.end_date - p.start_date).days if p.start_date and p.end_date else None, status=p.status, contract_value=p.contract_value, progress=physical_progress(p.start_date, p.end_date), financial_progress=fin_progress(p.contract_value, s["earned"]), spent=s["spent"],
                 sites=s["sites"], reports=s["reports"], supervisor=({"id": p.supervisor.id, "name": p.supervisor.name} if p.supervisor else None),
                 supervisors=[{"id": sv.id, "name": sv.name} for sv in p.supervisors])
 
@@ -1063,7 +1063,7 @@ def get_supervisor(sid: int, db: Session = Depends(get_db)):
     reports = db.execute(select(Report, Project.name, Site.name).join(Project, Project.id == Report.project_id).join(Site, Site.id == Report.site_id)
                          .where(Report.supervisor_id == sid).order_by(Report.report_date.desc(), Report.id.desc()).limit(200)).all()
     return {**sup_out(s, sup_stats(db, [sid])[sid]),
-            "project_list": [dict(id=p.code, name=p.name, district=p.district, status=p.status, progress=physical_progress(p.start_date, p.end_date), financial_progress=fin_progress(p.contract_value, pst[p.id]["spent"]), supervisors=[{"id": sv.id, "name": sv.name} for sv in p.supervisors]) for p in projects],
+            "project_list": [dict(id=p.code, name=p.name, district=p.district, status=p.status, progress=physical_progress(p.start_date, p.end_date), financial_progress=fin_progress(p.contract_value, pst[p.id]["earned"]), supervisors=[{"id": sv.id, "name": sv.name} for sv in p.supervisors]) for p in projects],
             "report_list": [dict(id=r.code, date=r.report_date, project_name=pn, site=sn, activity=r.activity, status=r.status) for r, pn, sn in reports]}
 
 @router.put("/supervisors/{sid}")
@@ -1925,7 +1925,7 @@ def dashboard(db: Session = Depends(get_db)):
     return {"kpi": {"projects": len(projects), "active": sum(p.status == "Active" for p in projects), "completed": sum(p.status == "Completed" for p in projects),
                     "avg_progress": round(sum(progs) / len(progs)) if progs else 0, "avg_financial_progress": round(
     sum(
-        float(fin_progress(p.contract_value, st[p.id]["spent"]))
+        float(fin_progress(p.contract_value, st[p.id]["earned"]))
         for p in projects
     ) / len(projects)
 ) if projects else 0,
