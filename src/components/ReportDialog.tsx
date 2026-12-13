@@ -962,9 +962,6 @@ function Form({
                     <p className="text-sm font-semibold text-brand">
                       {fuelItem?.description ?? 'Mazout'}: {trimDec(String(fuelLitres))} {fuelItem?.unit ?? 'L'}
                     </p>
-                    <p className="text-xs text-slate-600">
-                      Added automatically from the "Fuel received" on the equipment above. Do not enter it again here.
-                    </p>
                   </div>
                   <span className="rounded-full bg-white px-3 py-1 text-xs font-medium text-slate-500">Automatic</span>
                 </div>
