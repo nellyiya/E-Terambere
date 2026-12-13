@@ -1128,9 +1128,11 @@ class WorkLine(BaseModel):
     quantity: float = Field(gt=0, le=10**9)
 
 class CostLine(BaseModel):
-    category: Literal["material", "equipment", "fuel", "subcontractor", "expenses", "other"]
+    category: str = Field(min_length=2, max_length=40)  # the cost name
     description: str = Field(min_length=2, max_length=200)
-    amount: int = Field(gt=0, le=10**11)
+    unit: Literal["m", "m2", "m3", "kg", "Ls", "pcs"]
+    quantity: Decimal = Field(gt=0, le=10**9)
+    rate: Decimal = Field(gt=0, le=10**10)
 
 class ActivityLine(BaseModel):
     description: str = Field(min_length=2, max_length=500)
@@ -1312,7 +1314,19 @@ def rebuild_fuel_chain(db: Session, project_id: int) -> None:
 def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn, preserve_work: bool = False):
     if not preserve_work:
         db.execute(delete(ReportWork).where(ReportWork.report_id == rep.id))
-    db.execute(delete(CostEntry).where(CostEntry.report_id == rep.id))
+    # A save that does not send costs (an older form) keeps the ones already recorded.
+    if "costs" in body.model_fields_set:
+        db.execute(delete(CostEntry).where(CostEntry.report_id == rep.id))
+        for line in body.costs:
+            db.add(CostEntry(
+                project_id=p.id, report_id=rep.id, site_id=site.id, cost_date=rep.report_date,
+                category=line.category.strip(), description=line.description.strip(),
+                unit=line.unit, quantity=line.quantity, rate=line.rate,
+                amount=(line.quantity * line.rate).quantize(Decimal("0.01")),
+            ))
+    else:
+        for entry in db.scalars(select(CostEntry).where(CostEntry.report_id == rep.id)).all():
+            entry.site_id, entry.cost_date = site.id, rep.report_date
     existing_workers = db.scalars(
         select(ReportWorker).where(ReportWorker.report_id == rep.id)
     ).all()
@@ -1615,7 +1629,10 @@ def report_detail(db: Session, r: Report, base: str = "") -> dict:
         reviewed_at=r.reviewed_at,
         reviewed_by=r.reviewed_by,
         work=work_details,
-        costs=[dict(category=c.category, description=c.description, amount=c.amount) for c in costs],
+        costs=[dict(category=c.category, description=c.description, unit=c.unit,
+                    quantity=float(c.quantity) if c.quantity is not None else None,
+                    rate=float(c.rate) if c.rate is not None else None,
+                    amount=round(float(c.amount), 2)) for c in costs],
         start_time=r.start_time,
         end_time=r.end_time,
         challenge=r.challenge,

@@ -156,6 +156,14 @@ export interface WorkerLine {
   dailyWage: number
 }
 
+export interface CostLine {
+  category: string
+  description: string
+  unit: string
+  quantity: number
+  rate: number
+}
+
 export interface SubcontractWorkLine {
   id: number
   contractItemId: number
@@ -191,6 +199,7 @@ export interface ReportDetail {
   materials: MaterialLine[]
   workers: WorkerLine[]
   subcontractWork: SubcontractWorkLine[]
+  costs: (CostLine & { amount: number })[]
 
   work: {
     id: number
@@ -346,6 +355,15 @@ export const getReport = async (code: string): Promise<ReportDetail> => {
       }),
     ),
 
+    costs: (d.costs ?? []).map((c: CostLine & { amount: number }) => ({
+      category: c.category,
+      description: c.description,
+      unit: c.unit ?? '',
+      quantity: Number(c.quantity ?? 0),
+      rate: Number(c.rate ?? 0),
+      amount: Number(c.amount),
+    })),
+
     subcontractWork: (d.subcontract_work ?? []).map(
       (s: {
         id: number
@@ -388,6 +406,7 @@ export interface ReportInput {
   equipment: EquipmentLine[]
   materials: MaterialLine[]
   workers: WorkerLine[]
+  costs: CostLine[]
 
   work: {
     boqItemId: number
@@ -425,7 +444,13 @@ const body = (d: ReportInput) => ({
     quantity: w.quantity,
   })),
 
-  costs: [],
+  costs: d.costs.map((c) => ({
+    category: c.category,
+    description: c.description,
+    unit: c.unit,
+    quantity: c.quantity,
+    rate: c.rate,
+  })),
 
   equipment: d.equipment.map((e) => ({
     kind: e.kind,

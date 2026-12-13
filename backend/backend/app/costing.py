@@ -5,7 +5,7 @@ What counts:
   labour         headcount x wage from APPROVED reports
   equipment      operating hours x the hire rate Admin recorded, from APPROVED reports (no rate recorded = no amount)
   materials      quantity RECEIVED x the unit rate Admin recorded, from APPROVED reports (materials used are tracked but are not a second cost)
-  other          costs Admin entered by hand
+  other          costs Admin entered by hand, on the Other Costs page or in APPROVED reports
   subcontractors subcontracted work in APPROVED reports (quantity x the contract rate), plus any dated cost records Admin entered (never the whole agreed amount)
 """
 import calendar
@@ -158,7 +158,7 @@ def cost_events(db: Session, pids: list[int] | None, d_from: date | None = None,
         in_period = (not d_from or d >= d_from) and (not d_to or d <= d_to) and (not site_id or sid == site_id)
         if in_period and rate is not None:
             ev.append((d, pid, "subcontractors", int(round(q * Decimal(str(rate))))))
-    oc = [CostEntry.report_id.is_(None)]
+    oc = [CostEntry.report_id.is_(None) | CostEntry.report_id.in_(select(Report.id).where(Report.status == APPROVED))]
     if pids is not None: oc.append(CostEntry.project_id.in_(pids))
     if d_from: oc.append(CostEntry.cost_date >= d_from)
     if d_to: oc.append(CostEntry.cost_date <= d_to)

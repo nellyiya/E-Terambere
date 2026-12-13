@@ -19,6 +19,8 @@ const GRAD = 'linear-gradient(145deg, #2fae9d 0%, #1c8578 52%, #0f4a43 100%)'
 const rwf = (n: number) => new Intl.NumberFormat('en-US').format(n) + ' RWF'
 const num = (s: string) => s.trim() === '' ? 0 : Number(s)
 
+type Oc = { name: string; description: string; unit: string; quantity: string; rate: string }
+const COST_UNITS = ['m', 'm2', 'm3', 'kg', 'Ls', 'pcs']
 type Act = { description: string; quantity: string; location: string }
 type BoqLine = { boqItemId: string; quantity: string }
 type Eq = {
@@ -233,6 +235,16 @@ function Form({
     })) ?? []
   )
 
+  const [oc, setOc] = useState<Oc[]>(
+    initial?.costs?.map(x => ({
+      name: x.category,
+      description: x.description,
+      unit: x.unit,
+      quantity: x.quantity ? String(x.quantity) : '',
+      rate: x.rate ? String(x.rate) : '',
+    })) ?? []
+  )
+
   const [subs, setSubs] = useState<SubLine[]>(
     initial?.subcontractWork?.map(s => ({
       contractItemId: String(s.contractItemId),
@@ -254,6 +266,7 @@ function Form({
     eq,
     mats,
     wk,
+    oc,
     subs,
     photos.map(p => [p.file.name, p.caption]),
   ])
@@ -426,6 +439,13 @@ function Form({
     e.wk = 'Each worker line needs a role, whole number of people and labor rate.'
   }
 
+  if (oc.some(x =>
+    x.name.trim().length < 2 || x.description.trim().length < 2 || !x.unit ||
+    !(num(x.quantity) > 0) || !(num(x.rate) > 0)
+  )) {
+    e.costs = 'Each other cost needs a name, description, unit, quantity and rate.'
+  }
+
   const labor = wk.reduce(
     (a, w) => a + num(w.count) * num(w.wage),
     0
@@ -514,6 +534,14 @@ function Form({
           unit: registered?.unit ?? x.unit.trim(),
         }
       }),
+
+      costs: oc.map(x => ({
+        category: x.name.trim(),
+        description: x.description.trim(),
+        unit: x.unit,
+        quantity: num(x.quantity),
+        rate: num(x.rate),
+      })),
 
       workers: wk.map(w => ({
         role: w.role.trim(),
@@ -1032,6 +1060,53 @@ function Form({
             )}
 
             <Err k="wk" />
+          </Section>
+
+          <Section
+            title="Other Costs" icon={ClipboardList}
+            subtitle="Extra costs for this day"
+            add="Add cost"
+            onAdd={() => setOc([...oc, { name: '', description: '', unit: '', quantity: '', rate: '' }])}
+          >
+            {oc.map((x, i) => (
+              <div key={i} className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-500">Cost {i + 1}</span>
+                  <Remove onClick={() => drop(oc, setOc, i)} />
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <Field label="Cost name">
+                    <input value={x.name} maxLength={40} className={cls}
+                      onChange={ev => upd(oc, setOc, i, { name: ev.target.value })} />
+                  </Field>
+                  <Field label="Description">
+                    <input value={x.description} maxLength={200} className={cls}
+                      onChange={ev => upd(oc, setOc, i, { description: ev.target.value })} />
+                  </Field>
+                  <Field label="Unit">
+                    <select value={x.unit} className={cls}
+                      onChange={ev => upd(oc, setOc, i, { unit: ev.target.value })}>
+                      <option value="">Select unit</option>
+                      {COST_UNITS.map(u => <option key={u} value={u}>{u}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Quantity">
+                    <input type="number" min="0" step="any" value={x.quantity} className={cls}
+                      onChange={ev => upd(oc, setOc, i, { quantity: ev.target.value })} />
+                  </Field>
+                  <Field label="Rate (RWF)">
+                    <input type="number" min="0" step="any" value={x.rate} className={cls}
+                      onChange={ev => upd(oc, setOc, i, { rate: ev.target.value })} />
+                  </Field>
+                  <Field label="Amount (RWF)">
+                    <div className={`${cls} bg-slate-100 font-semibold text-slate-700`}>
+                      {rwf(num(x.quantity) * num(x.rate))}
+                    </div>
+                  </Field>
+                </div>
+              </div>
+            ))}
+            <Err k="costs" />
           </Section>
 
           <Section

@@ -431,7 +431,7 @@ def material_groups(db: Session, pid: int, a, b) -> list[dict]:
 def other_costs(db: Session, pid: int, a, b) -> dict:
     cond = [
         CostEntry.project_id == pid,
-        CostEntry.report_id.is_(None),
+        CostEntry.report_id.is_(None) | CostEntry.report_id.in_(select(Report.id).where(Report.status == APPROVED)),
     ]
 
     if a:

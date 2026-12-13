@@ -17,7 +17,7 @@ type Extra = {
   supervisor?: string | null; notes?: string | null; reviewedAt?: string | null; reviewedBy?: string | null
   activityDetails?: { description: string; quantity?: string | null; location?: string | null }[]
   photos?: { url: string; caption?: string | null }[]
-  costs?: { category: string; description: string; amount: number }[]
+  costs?: { category: string; description: string; unit: string; quantity: number; rate: number; amount: number }[]
 }
 type EquipExtra = { kind?: string | null; tripsSand?: number | null; tripsStones?: number | null; fuelOpening?: number | null; rateSnapshot?: number | null; rateUnit?: string | null; rateSource?: string | null }
 const savedRateSource = (source?: string | null) =>
@@ -264,8 +264,8 @@ function ReportView({ code, onClose, onAction }: { code: string; onClose: () => 
 
           <Sec t="Materials"><div className="grid gap-8 md:grid-cols-2"><div><Sub t="Received" />{matTable(received)}</div><div><Sub t="Used" />{matTable(used)}</div></div></Sec>
 
-          {!!d.costs?.length && <Sec t="Costs recorded"><Scroll><table className="w-full min-w-[24rem] text-sm"><thead><tr><th className={th}>Category</th><th className={th}>Description</th><th className={th}>Amount</th></tr></thead>
-            <tbody>{d.costs.map((c, i) => <tr key={i} className={row}><td className={`${td} capitalize`}>{c.category}</td><td className={td}>{c.description}</td><td className={`${td} tnum font-medium`}>{num(c.amount)} RWF</td></tr>)}</tbody></table></Scroll></Sec>}
+          {!!d.costs?.length && <Sec t="Other costs"><Scroll><table className="w-full min-w-[36rem] text-sm"><thead><tr><th className={th}>Cost name</th><th className={th}>Description</th><th className={th}>Unit</th><th className={th}>Quantity</th><th className={th}>Rate (RWF)</th><th className={th}>Amount (RWF)</th></tr></thead>
+            <tbody>{d.costs.map((c, i) => <tr key={i} className={row}><td className={td}>{c.category}</td><td className={td}>{c.description}</td><td className={td}>{c.unit || '-'}</td><td className={`${td} tnum`}>{c.quantity ? num(c.quantity) : '-'}</td><td className={`${td} tnum`}>{c.rate ? num(c.rate) : '-'}</td><td className={`${td} tnum font-medium`}>{num(c.amount)}</td></tr>)}</tbody></table></Scroll></Sec>}
 
           <div className="grid gap-8 border-t border-slate-100 pt-6 md:grid-cols-2">
             <Sec bare t="Challenges">{d.challenge?.trim() ? <ul className="space-y-2">{d.challenge.split('\n').filter(l => l.trim()).map((l, i) => <li key={i} className="flex gap-3"><span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" /><span className="break-words text-slate-800">{l}</span></li>)}</ul> : <None />}</Sec>
@@ -320,6 +320,7 @@ async function downloadReport(code: string) {
       <h2>Materials received</h2>${tbl(['Material', 'Quantity', 'Saved rate'], mats('received'))}
       <h2>Materials used</h2>${tbl(['Material', 'Quantity', 'Cost treatment'], mats('used'))}
       <h2>Casual workers</h2>${tbl(['Category', 'People', 'Labor rate per day', 'Line total'], (d.workers ?? []).map((x: { role: string; headcount: number; dailyWage: number }) => [x.role, x.headcount, `${num(x.dailyWage)} RWF`, `${num(x.headcount * x.dailyWage)} RWF`]))}
+      ${d.costs?.length ? `<h2>Other costs</h2>${tbl(['Cost name', 'Description', 'Unit', 'Quantity', 'Rate (RWF)', 'Amount (RWF)'], d.costs.map((c: { category: string; description: string; unit: string; quantity: number; rate: number; amount: number }) => [c.category, c.description, c.unit || '-', c.quantity, num(c.rate), num(c.amount)]))}` : ''}
       <h2>Subcontracted work</h2>${tbl(['Item no.', 'Description', 'Quantity done', 'Contract rate', 'Amount'], (d.subcontractWork ?? []).map((s: { itemNo: string; description: string; unit: string; quantity: string; rate: string; amount: string }) => [s.itemNo, s.description, `${num(Number(s.quantity))} ${s.unit}`, `${num(Number(s.rate))} RWF`, `${num(Number(s.amount))} RWF`]))}
       <h2>Challenges</h2><p>${d.challenge?.trim() ? esc(d.challenge).replace(/\n/g, '<br>') : '<span class="none">None recorded</span>'}</p>
       <h2>Comments</h2><p>${d.notes?.trim() ? esc(d.notes).replace(/\n/g, '<br>') : '<span class="none">None recorded</span>'}</p></body></html>`
