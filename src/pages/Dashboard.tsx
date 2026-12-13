@@ -221,7 +221,7 @@ export default function Dashboard() {
     [
       'Total Reports',
       k.reports,
-      `${k.reports - k.pending} reviewed`,
+      ``,
       FileText,
       '/reports',
     ],

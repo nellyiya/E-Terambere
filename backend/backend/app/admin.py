@@ -1905,6 +1905,7 @@ def dashboard(db: Session = Depends(get_db)):
         for p in projects
     ) / len(projects)
 ) if projects else 0,
+                    "reports": db.scalar(select(func.count()).select_from(Report)) or 0,
                     "pending": db.scalar(select(func.count()).select_from(Report).where(Report.status == "Pending")) or 0, "cost": sum(by_cat.values()),
                     "supervisors": db.scalar(select(func.count()).select_from(Supervisor)) or 0, "active_supervisors": db.scalar(select(func.count()).select_from(Supervisor).where(Supervisor.active)) or 0},
             "reports_per_day": [{"date": d, "count": n} for d, n in per_day], "cost_by_category": [{"category": c, "amount": by_cat.get(c, 0)} for c in ALL_CATEGORIES]}
