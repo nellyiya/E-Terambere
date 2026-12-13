@@ -14,9 +14,9 @@ export const IconCircle = ({ icon: Icon, size = 'md' }: { icon: LucideIcon; size
 )
 
 // Flat (no gradient) icon: soft brand-tinted rounded square.
-export const IconChip = ({ icon: Icon, size = 'md' }: { icon: LucideIcon; size?: 'sm' | 'md' }) => (
-  <span className={`grid shrink-0 place-items-center bg-brand/10 text-brand ${size === 'sm' ? 'h-9 w-9 rounded-xl' : 'h-11 w-11 rounded-2xl'}`}>
-    <Icon size={size === 'sm' ? 17 : 20} />
+export const IconChip = ({ icon: Icon, size = 'md' }: { icon: LucideIcon; size?: 'xs' | 'sm' | 'md' }) => (
+  <span className={`grid shrink-0 place-items-center bg-brand/10 text-brand ${size === 'xs' ? 'h-8 w-8 rounded-lg' : size === 'sm' ? 'h-9 w-9 rounded-xl' : 'h-11 w-11 rounded-2xl'}`}>
+    <Icon size={size === 'xs' ? 15 : size === 'sm' ? 17 : 20} />
   </span>
 )
 

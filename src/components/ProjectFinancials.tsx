@@ -174,19 +174,19 @@ export default function ProjectFinancials({
       </div>
 
       <Panel title="Cost breakdown" icon={Receipt} flat aside="Share of total cost of sales">
-        <ul className="space-y-2.5">
+        <ul className="space-y-2">
           {rows.map(([k, label, tab]) => (
             <li key={k}>
               <Link
                 to={`${base}/${tab}${search}`}
                 aria-label={`Open ${label}`}
-                className="group grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2.5 rounded-2xl border border-slate-100 bg-slate-50/70 px-4 py-3 transition hover:border-brand/30 hover:bg-white sm:grid-cols-[minmax(0,1.3fr)_9.5rem_minmax(0,1fr)_1.25rem]"
+                className="group grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 rounded-2xl border border-slate-100 bg-slate-50/70 px-3 py-2 transition hover:border-brand/30 hover:bg-white sm:grid-cols-[minmax(0,1.3fr)_9.5rem_minmax(0,1fr)_1.25rem]"
               >
                 <span className="flex min-w-0 items-center gap-3">
-                  <IconChip icon={ROW_ICON[k]} size="sm" />
+                  <IconChip icon={ROW_ICON[k]} size="xs" />
                   <span className="truncate text-sm text-slate-700">{label}</span>
                 </span>
-                <span className="tnum text-right text-sm font-semibold text-slate-900">{rwf(data.costs[k])}</span>
+                <span className={`tnum text-right text-sm ${data.costs[k] ? 'font-semibold text-slate-900' : 'font-medium text-slate-400'}`}>{rwf(data.costs[k])}</span>
                 <span className="col-span-2 sm:col-span-1"><MiniBar label={label} v={Math.round(share(data.costs[k], cost))} /></span>
                 <ArrowRight size={16} className="hidden text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-brand sm:block" />
               </Link>
@@ -194,7 +194,7 @@ export default function ProjectFinancials({
           ))}
         </ul>
         {showProfit && (
-          <div className="mt-3 flex items-center justify-between rounded-2xl bg-brand/10 px-4 py-3">
+          <div className="mt-2 flex items-center justify-between rounded-2xl bg-brand/10 px-3 py-2.5">
             <span className="text-sm font-semibold text-slate-900">Total cost of sales</span>
             <span className="tnum text-base font-bold text-brand">{rwf(cost)}</span>
           </div>
