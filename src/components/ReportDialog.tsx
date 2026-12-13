@@ -26,6 +26,10 @@ const isFuelName = (s?: string | null) => !!s && FUEL_NAME.test(s)
 const isFuel = (r: { description: string }) =>
   (r as { is_fuel?: boolean }).is_fuel === true || isFuelName(r.description)
 
+// Equipment is priced per Hour or per Day in the register. Day-priced equipment records days (0 or 1 per report).
+const isDayPriced = (r?: object | null) =>
+  ['day', 'days'].includes(String((r as { unit?: string | null } | undefined)?.unit ?? '').trim().toLowerCase())
+
 type Oc = { name: string; description: string; unit: string; quantity: string; rate: string }
 const COST_UNITS = ['m', 'm2', 'm3', 'kg', 'Ls', 'pcs']
 type Act = { description: string; quantity: string; location: string }
@@ -428,6 +432,10 @@ function Form({
     [x.hours, x.opening, x.received, x.used, x.sand, x.stones].some(t => !(num(t) >= 0))
   )) {
     e.eq = 'Select registered equipment and enter valid non-negative numbers.'
+  } else if (eq.some(x =>
+    isDayPriced(equipmentRegister.find(r => String(r.id) === x.registerId)) && ![0, 1].includes(num(x.hours))
+  )) {
+    e.eq = 'Day-priced equipment needs 1 day (worked) or 0 (did not work).'
   }
   if (mats.some(x =>
     (!x.registerId && x.name.trim().length < 2) || !(num(x.qty) >= 0)
@@ -854,6 +862,7 @@ function Form({
             {equipmentLoading && <p className="text-sm text-slate-500">Loading equipment register...</p>}
             {equipmentError && <p className="text-sm text-red-600">Could not load equipment register.</p>}
             {eq.map((x, i) => {
+              const perDay = isDayPriced(equipmentRegister.find(r => String(r.id) === x.registerId))
               return (
                 <div key={i} className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4">
                   <div className="mb-2 flex items-center justify-between">
@@ -879,6 +888,8 @@ function Form({
                             registerId: ev.target.value,
                             opening: '0',
                             name: r ? `${r.name} / ${r.plate_no}` : x.name,
+                            // Day-priced equipment starts at 1 day; switching to hour-priced clears it.
+                            hours: isDayPriced(r) ? '1' : (isDayPriced(equipmentRegister.find(item => String(item.id) === x.registerId)) ? '' : x.hours),
                           })
                         }} className={cls}>
                         <option value="">Select equipment...</option>
@@ -892,10 +903,11 @@ function Form({
                         onChange={ev => upd(eq, setEq, i, { details: ev.target.value })}
                         placeholder="What was it used for?" className={cls} />
                     </Field>
-                    <Field label="Hours used">
-                      <input type="number" min="0" max="24" step="any" value={x.hours}
+                    <Field label={perDay ? 'Days used' : 'Hours used'}>
+                      <input type="number" min="0" max={perDay ? 1 : 24} step={perDay ? 1 : 'any'} value={x.hours}
                         onChange={ev => upd(eq, setEq, i, { hours: ev.target.value })}
                         className={cls} />
+                      {perDay && <span className="mt-1 block text-[11px] text-slate-400">Day rate: 1 = worked today (charged as 1 day), 0 = did not work</span>}
                     </Field>
                   </div>
                   {x.kind === 'Truck' && (
