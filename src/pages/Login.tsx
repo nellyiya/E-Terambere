@@ -7,9 +7,7 @@ import { getToken } from '../lib/auth'
 import { emailOk } from '../lib/password'
 import { login } from '../services/authApi'
 
-// Matte dark green: flat colors, no gradients or glow
-const GREEN = '#1e4a37'
-const GREEN_HOVER = '#173b2c'
+// Colors come from the same Tailwind "brand" color the dashboard uses, so both always match.
 
 export default function Login() {
   const nav = useNavigate(), qc = useQueryClient(), [sp] = useSearchParams()
@@ -30,7 +28,7 @@ export default function Login() {
   const pwErr = touched && !pw ? 'Enter your password.' : ''
 
   const field =
-    'mt-1.5 flex items-center gap-2.5 rounded-xl border bg-white px-3.5 py-3 transition focus-within:border-[#1e4a37] focus-within:ring-2 focus-within:ring-[#1e4a37]/10'
+    'mt-1.5 flex items-center gap-2.5 rounded-xl border bg-white px-3.5 py-3 transition focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20'
 
   return (
     <div className="grid min-h-screen place-items-center bg-[#f3f5f3] p-4 sm:p-8">
@@ -46,10 +44,10 @@ export default function Login() {
           className="flex flex-col justify-center px-7 py-10 sm:px-12 sm:py-14"
         >
           <div className="mb-9 flex items-center gap-3">
-            <span style={{ background: GREEN }} className="grid h-11 w-11 place-items-center rounded-full text-white">
+            <span className="grid h-11 w-11 place-items-center rounded-full bg-brand text-white">
               <HardHat size={20} />
             </span>
-            <span className="text-lg font-semibold text-[#1e4a37]">E-terambere</span>
+            <span className="text-lg font-semibold text-brand">E-terambere</span>
           </div>
 
           <h1 className="text-3xl font-bold tracking-tight text-slate-900">Welcome back</h1>
@@ -95,7 +93,7 @@ export default function Login() {
                 onClick={() => setShow(!show)}
                 aria-label={show ? 'Hide password' : 'Show password'}
                 aria-pressed={show}
-                className="text-slate-400 transition hover:text-[#1e4a37]"
+                className="text-slate-400 transition hover:text-brand"
               >
                 {show ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
@@ -111,10 +109,7 @@ export default function Login() {
 
           <button
             disabled={m.isPending}
-            style={{ background: GREEN }}
-            onMouseEnter={e => (e.currentTarget.style.background = GREEN_HOVER)}
-            onMouseLeave={e => (e.currentTarget.style.background = GREEN)}
-            className="group mt-8 flex w-full items-center justify-center gap-2.5 rounded-xl py-3.5 text-sm font-semibold text-white transition-colors duration-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1e4a37]/25 disabled:opacity-60"
+            className="group mt-8 flex w-full items-center justify-center gap-2.5 rounded-xl bg-brand py-3.5 text-sm font-semibold text-white transition duration-200 hover:brightness-90 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand/25 disabled:opacity-60"
           >
             <span>{m.isPending ? 'Signing in…' : 'Sign in'}</span>
             {!m.isPending && (
@@ -129,8 +124,7 @@ export default function Login() {
 
         {/* ── Dark green panel (hidden on mobile) ── */}
         <aside
-          style={{ background: GREEN }}
-          className="relative hidden flex-col items-center justify-center overflow-hidden px-10 text-center text-white md:flex"
+          className="relative hidden bg-brand flex-col items-center justify-center overflow-hidden px-10 text-center text-white md:flex"
         >
           {/* subtle matte shapes */}
           <div aria-hidden className="absolute -right-24 -top-24 h-72 w-72 rounded-full border-[28px] border-white/[0.05]" />
