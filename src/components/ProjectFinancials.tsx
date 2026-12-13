@@ -163,7 +163,7 @@ export default function ProjectFinancials({
     <div className="space-y-4">
       {filterBar}
 
-      <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${showProfit ? 'lg:grid-cols-3 2xl:grid-cols-5' : ''}`}>
+      <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${showProfit ? 'lg:grid-cols-3 xl:grid-cols-5' : ''}`}>
         <Metric tint={0} icon={Wallet} label="Contract value" value={rwf(contract)} />
         <Metric tint={1} icon={Receipt} label={showProfit ? 'Total cost of sales' : `${catLabel} cost`} value={rwf(cost)} />
         {showProfit && <Metric tint={2} icon={TrendingUp} label="Turnover (Revenue Earned)" value={rwf(turnover)} />}

@@ -49,19 +49,19 @@ export function Metric({ icon, label, value, tone, tint = 0 }: { icon: LucideIco
   return (
     <div
       style={{ background: TINTS[tint % TINTS.length] }}
-      className="card-shadow relative overflow-hidden rounded-3xl border border-white/70 p-5 transition duration-300 hover:-translate-y-0.5 hover:shadow-lg"
+      className="card-shadow relative min-w-0 overflow-hidden rounded-3xl border border-white/70 p-4 transition duration-300 hover:-translate-y-0.5 hover:shadow-lg"
     >
-      <span className="pointer-events-none absolute -right-8 -top-8 h-28 w-28 rounded-full bg-white/50" />
-      <span className="pointer-events-none absolute -bottom-10 right-6 h-20 w-20 rounded-full bg-white/30" />
-      <div className="relative flex items-center gap-3.5">
-        <IconCircle icon={icon} />
-        <div className="min-w-0">
-          <p className="text-xs leading-tight text-slate-600">{label}</p>
-          <p className={`tnum mt-1 flex flex-wrap items-baseline gap-1.5 text-xl font-bold ${tone ?? 'text-brand'}`}>
-            <span className="break-all">{num}</span>
-            {unit && <span className="text-xs font-medium text-slate-500">{unit}</span>}
-          </p>
+      <span className="pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full bg-white/50" />
+      <span className="pointer-events-none absolute -bottom-10 right-4 h-16 w-16 rounded-full bg-white/30" />
+      <div className="relative">
+        <div className="flex items-center gap-2.5">
+          <IconCircle icon={icon} size="sm" />
+          <p className="text-xs font-medium leading-tight text-slate-600">{label}</p>
         </div>
+        <p className={`tnum mt-3 flex flex-wrap items-baseline gap-1.5 text-lg font-bold ${tone ?? 'text-brand'}`}>
+          <span>{num}</span>
+          {unit && <span className="text-xs font-medium text-slate-500">{unit}</span>}
+        </p>
       </div>
     </div>
   )
