@@ -18,6 +18,11 @@ const input = 'mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm 
 const quantity = (value: number) =>
   value.toLocaleString('en-US', { maximumFractionDigits: 2 })
 
+// Quantity that is actually charged (received, or used when nothing was received).
+// Falls back to stock_in if the backend has not been updated yet.
+const chargedQty = (item: MaterialRegister) =>
+  (item as MaterialRegister & { charged_quantity?: number }).charged_quantity ?? item.stock_in
+
 // Keep decimal values as strings so Rate and Amount are not rounded.
 const decimalValue = (value: string | number | null | undefined) =>
   value === null || value === undefined || value === '' ? '0' : String(value)
@@ -284,7 +289,7 @@ export default function Materials() {
           </div>
 
           <p className="mt-3 text-xs text-slate-500">
-            Quantity and Amount come from materials received in approved reports.
+            Quantity and Amount come from approved reports: materials received, or materials used when none were received.
           </p>
 
           {formError && (
@@ -372,7 +377,7 @@ export default function Materials() {
                       <td className="px-5 py-4">{item.unit}</td>
 
                       <td className="px-5 py-4 text-right tabular-nums">
-                        {quantity(item.stock_in)}
+                        {quantity(chargedQty(item))}
                       </td>
 
                       <td className="px-5 py-4 text-right tabular-nums whitespace-nowrap">
