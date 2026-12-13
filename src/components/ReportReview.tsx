@@ -25,7 +25,12 @@ const savedRateSource = (source?: string | null) =>
   source === 'legacy_estimate' ? 'Legacy estimate' : 'No saved rate'
 const savedRate = (rate?: number | null, source?: string | null, unit = '') =>
   rate == null ? 'No saved rate' :
-  `${num(rate)} RWF${unit ? `/${unit}` : ''} ? ${savedRateSource(source)}`
+  `${num(rate)} RWF${unit ? `/${unit}` : ''} - ${savedRateSource(source)}`
+// A used line is charged only when the material was never received on the project (see costing.py).
+const usedNote = (name: string, receivedNames: Set<string>) =>
+  receivedNames.has(name.trim().toLowerCase())
+    ? 'Not costed (counted from Received)'
+    : 'Costed only if never received on the project'
 
 const th = 'whitespace-nowrap border-b border-slate-200 px-3 py-2 text-left text-xs font-medium text-slate-500', td = 'px-3 py-3 align-top'
 const Sec = ({ t, aside, bare, children }: { t: string; aside?: React.ReactNode; bare?: boolean; children: React.ReactNode }) =>
@@ -204,8 +209,9 @@ function ReportView({ code, onClose, onAction }: { code: string; onClose: () => 
   const machineHrs = sum(eq.filter(e => (e.kind || 'Machine') === 'Machine').map(e => e.hours))
   const fuelUsed = sum(eq.map(e => Number(e.fuelUsed) || 0))
   const span = d ? hrs(d.startTime, d.endTime) : null
+  const receivedNames = new Set(received.map(m => m.name.trim().toLowerCase()))
   const matTable = (rows: typeof received) => rows.length === 0 ? <None /> : <Scroll><table className="w-full min-w-[25rem] text-sm"><thead><tr><th className={th}>Material</th><th className={th}>Quantity</th><th className={th}>Rate</th></tr></thead>
-    <tbody>{rows.map((m, i) => <tr key={i} className={row}><td className={td}>{m.name}</td><td className={`${td} tnum font-medium`}>{num(m.quantity)} {m.unit}</td><td className={`${td} text-xs text-slate-600`}>{m.kind === 'received' ? savedRate(m.rateSnapshot, m.rateSource, m.unit) : 'Not costed'}</td></tr>)}</tbody></table></Scroll>
+    <tbody>{rows.map((m, i) => <tr key={i} className={row}><td className={td}>{m.name}</td><td className={`${td} tnum font-medium`}>{num(m.quantity)} {m.unit}</td><td className={`${td} text-xs text-slate-600`}>{m.kind === 'received' ? savedRate(m.rateSnapshot, m.rateSource, m.unit) : usedNote(m.name, receivedNames)}</td></tr>)}</tbody></table></Scroll>
   return (<Portal><div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-sm sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={`Report ${code}`} onClick={onClose}>
     <div onClick={e => e.stopPropagation()} className="flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-white text-left text-sm shadow-xl sm:max-h-[92dvh] sm:max-w-5xl sm:rounded-2xl">
       <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 px-6 py-4 sm:px-8">
@@ -303,7 +309,8 @@ async function downloadReport(code: string) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const sourceLabel = (s: string | null | undefined) => s === 'approval_snapshot' ? 'Saved at approval' : s === 'legacy_estimate' ? 'Legacy estimate' : 'No saved rate'
     const rateLabel = (rate: number | null | undefined, source: string | null | undefined, unit: string) => rate == null ? 'No saved rate' : `${num(rate)} RWF/${unit} (${sourceLabel(source)})`
-    const mats = (k: string) => (d.materials ?? []).filter((m: any) => m.kind === k).map((m: any) => [m.name, `${num(m.quantity)} ${m.unit}`, k === 'received' ? rateLabel(m.rateSnapshot, m.rateSource, m.unit) : 'Not costed'])
+    const recNames = new Set<string>((d.materials ?? []).filter((m: any) => m.kind === 'received').map((m: any) => String(m.name).trim().toLowerCase()))
+    const mats = (k: string) => (d.materials ?? []).filter((m: any) => m.kind === k).map((m: any) => [m.name, `${num(m.quantity)} ${m.unit}`, k === 'received' ? rateLabel(m.rateSnapshot, m.rateSource, m.unit) : usedNote(m.name, recNames)])
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Report ${esc(code)}</title><style>
       body{font-family:Poppins,Arial,sans-serif;color:#0f172a;margin:32px;font-size:13px;line-height:1.5}
       h1{font-size:22px;margin:0}h2{font-size:14px;margin:26px 0 8px;padding-bottom:6px;border-bottom:1px solid #e2e8f0}
