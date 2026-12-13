@@ -155,7 +155,7 @@ export default function Materials() {
       !Number.isFinite(Number(form.opening_stock)) ||
       Number(form.opening_stock) < 0
     ) {
-      return setFormError('Opening stock must be zero or greater.')
+      return setFormError('Quantity must be zero or greater.')
     }
 
     if (
@@ -168,11 +168,6 @@ export default function Materials() {
 
     save.mutate()
   }
-
-  const totalClosing = materials.reduce(
-    (sum, item) => sum + item.closing_stock,
-    0,
-  )
 
   return (
     <div className="space-y-6">
@@ -187,7 +182,7 @@ export default function Materials() {
               Materials
             </h1>
             <p className="text-sm text-slate-500">
-              Manage project material stock and usage.
+              Manage project materials.
             </p>
           </div>
         </div>
@@ -225,26 +220,12 @@ export default function Materials() {
             ))}
           </select>
         </label>
-
-        <p className="mt-2 text-xs text-slate-500">
-          Stock In and Used are taken from Approved daily reports only.
-        </p>
       </section>
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <p className="text-sm text-slate-500">Registered materials</p>
           <p className="mt-1 text-2xl font-semibold">{materials.length}</p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
-          <p className="text-sm text-slate-500">Combined closing stock</p>
-          <p className="mt-1 text-2xl font-semibold tabular-nums">
-            {quantity(totalClosing)}
-          </p>
-          <p className="mt-1 text-xs text-slate-400">
-            Across different units
-          </p>
         </div>
       </div>
 
@@ -296,7 +277,7 @@ export default function Materials() {
             </label>
 
             <label className="block text-sm">
-              Opening Stock
+              Quantity
               <input
                 className={input}
                 type="number"
@@ -306,7 +287,7 @@ export default function Materials() {
                 onChange={e =>
                   setForm(v => ({ ...v, opening_stock: e.target.value }))
                 }
-                placeholder="Enter opening stock"
+                placeholder="Enter quantity"
               />
             </label>
 
@@ -327,9 +308,7 @@ export default function Materials() {
           </div>
 
           <p className="mt-3 text-xs text-slate-500">
-            Stock In, Balance, Used and Closing Stock are calculated from
-            approved report entries. Amount is calculated automatically as
-            Used × Rate.
+            Amount is calculated automatically as Quantity × Rate.
           </p>
 
           {formError && (
@@ -371,7 +350,7 @@ export default function Materials() {
       ) : (
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
           <div className="border-b border-slate-200 px-5 py-4">
-            <h2 className="font-semibold">Material stock register</h2>
+            <h2 className="font-semibold">Material register</h2>
           </div>
 
           {isLoading ? (
@@ -389,19 +368,7 @@ export default function Materials() {
                     </th>
                     <th className="px-5 py-3 font-medium">Unit</th>
                     <th className="px-5 py-3 text-right font-medium">
-                      Opening Stock
-                    </th>
-                    <th className="px-5 py-3 text-right font-medium">
-                      Stock In
-                    </th>
-                    <th className="px-5 py-3 text-right font-medium">
-                      Balance
-                    </th>
-                    <th className="px-5 py-3 text-right font-medium">
-                      Used
-                    </th>
-                    <th className="px-5 py-3 text-right font-medium">
-                      Closing Stock
+                      Quantity
                     </th>
                     <th className="px-5 py-3 text-right font-medium">
                       Rate (RWF)
@@ -430,26 +397,6 @@ export default function Materials() {
 
                       <td className="px-5 py-4 text-right tabular-nums">
                         {quantity(item.opening_stock)}
-                      </td>
-
-                      <td className="px-5 py-4 text-right tabular-nums">
-                        {quantity(item.stock_in)}
-                      </td>
-
-                      <td className="px-5 py-4 text-right tabular-nums">
-                        {quantity(item.balance)}
-                      </td>
-
-                      <td className="px-5 py-4 text-right tabular-nums">
-                        {quantity(item.used)}
-                      </td>
-
-                      <td
-                        className={`px-5 py-4 text-right font-semibold tabular-nums ${
-                          item.closing_stock < 0 ? 'text-red-600' : ''
-                        }`}
-                      >
-                        {quantity(item.closing_stock)}
                       </td>
 
                       <td className="px-5 py-4 text-right tabular-nums whitespace-nowrap">
@@ -492,7 +439,7 @@ export default function Materials() {
                   {materials.length === 0 && (
                     <tr>
                       <td
-                        colSpan={11}
+                        colSpan={7}
                         className="px-5 py-8 text-center text-slate-500"
                       >
                         No materials registered for this project yet. Add the

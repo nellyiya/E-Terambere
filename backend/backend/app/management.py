@@ -819,6 +819,12 @@ def equipment_register_out(row: EquipmentRegister) -> dict:
     }
 
 
+def _plain(value: Decimal) -> str:
+    """Plain number text: no exponent and no trailing zeros."""
+    text = format(value, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
 def material_register_out(
     row: MaterialRegister,
     db: Session,
@@ -843,12 +849,9 @@ def material_register_out(
         )
     ) or 0
 
-    # Calculate the usage amount using Decimal to preserve precision.
-    # This amount is a Materials-register display value:
-    # approved used quantity multiplied by the Admin-entered register rate.
-    used_decimal = Decimal(str(used))
+    # Amount is the registered quantity (stored in opening_stock) x the register rate.
     rate_decimal = Decimal(str(row.rate or Decimal("0")))
-    amount = used_decimal * rate_decimal
+    amount = Decimal(str(row.opening_stock)) * rate_decimal
 
     # Keep the existing stock calculations unchanged.
     opening = float(row.opening_stock)
@@ -868,8 +871,8 @@ def material_register_out(
         "balance": balance,
         "used": used,
         "closing_stock": closing,
-        "rate": str(rate_decimal),
-        "amount": str(amount),
+        "rate": _plain(rate_decimal),
+        "amount": _plain(amount),
     }
 
 
