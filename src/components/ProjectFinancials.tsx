@@ -1,13 +1,13 @@
 ﻿import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { ArrowRight, Coins, Percent, Receipt, TrendingUp, Wallet, PieChart } from 'lucide-react'
+import { ArrowRight, Briefcase, Coins, Package, Percent, PieChart, Receipt, TrendingUp, Truck, Users, Wallet } from 'lucide-react'
 import { costOfSales, grossMargin, grossProfit, share, type CostTotals } from '../lib/finance'
 import { api } from '../lib/api'
 import { dmy } from '../lib/period'
 import { rwf } from '../services/costs'
 import { periodReady, type Period, type PeriodKey } from '../services/managementApi'
-import { MiniBar, Metric, Panel } from './OverviewUi'
+import { IconChip, MiniBar, Metric, Panel } from './OverviewUi'
 
 const ROWS: [keyof CostTotals, string, string][] = [
   ['equipment', 'Equipment', 'equipment'],
@@ -16,6 +16,8 @@ const ROWS: [keyof CostTotals, string, string][] = [
   ['other', 'Other Costs', 'other-costs'],
   ['subcontractors', 'Subcontractors (recorded costs)', 'subcontractors'],
 ]
+
+const ROW_ICON = { equipment: Truck, labour: Users, materials: Package, other: Receipt, subcontractors: Briefcase } as const
 
 const PERIODS: [PeriodKey, string][] = [
   ['all', 'All time'],
@@ -171,41 +173,32 @@ export default function ProjectFinancials({
         {showProfit && <Metric tint={4} icon={Percent} label="Gross profit margin" value={`${margin.toFixed(1)}%`} tone={tone} />}
       </div>
 
-      <Panel title="Cost breakdown" icon={Receipt} aside="Share of total cost of sales">
-        <table className="w-full">
-          <tbody>
-            {rows.map(([k, label, tab]) => (
-              <tr key={k} className="border-b border-slate-100 last:border-0">
-                <td className="py-3 pr-3 text-sm text-slate-700">{label}</td>
-                <td className="tnum py-3 pr-3 text-right text-sm font-semibold text-slate-900">
-                  {rwf(data.costs[k])}
-                </td>
-                <td className="hidden w-56 py-3 pr-3 sm:table-cell">
-                  <MiniBar label={label} v={Math.round(share(data.costs[k], cost))} />
-                </td>
-                <td className="w-8 py-3 text-right">
-                  <Link
-                    to={`${base}/${tab}${search}`}
-                    aria-label={`Open ${label}`}
-                    className="text-slate-400 hover:text-brand"
-                  >
-                    <ArrowRight size={16} />
-                  </Link>
-                </td>
-              </tr>
-            ))}
-            {showProfit && (
-              <tr>
-                <td className="pt-3 text-sm font-semibold text-[#1c2e4e]">Total cost of sales</td>
-                <td className="tnum pt-3 text-right text-sm font-semibold text-[#1c2e4e]">
-                  {rwf(cost)}
-                </td>
-                <td className="hidden sm:table-cell" />
-                <td />
-              </tr>
-            )}
-          </tbody>
-        </table>
+      <Panel title="Cost breakdown" icon={Receipt} flat aside="Share of total cost of sales">
+        <ul className="space-y-2.5">
+          {rows.map(([k, label, tab]) => (
+            <li key={k}>
+              <Link
+                to={`${base}/${tab}${search}`}
+                aria-label={`Open ${label}`}
+                className="group grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2.5 rounded-2xl border border-slate-100 bg-slate-50/70 px-4 py-3 transition hover:border-brand/30 hover:bg-white sm:grid-cols-[minmax(0,1.3fr)_9.5rem_minmax(0,1fr)_1.25rem]"
+              >
+                <span className="flex min-w-0 items-center gap-3">
+                  <IconChip icon={ROW_ICON[k]} size="sm" />
+                  <span className="truncate text-sm text-slate-700">{label}</span>
+                </span>
+                <span className="tnum text-right text-sm font-semibold text-slate-900">{rwf(data.costs[k])}</span>
+                <span className="col-span-2 sm:col-span-1"><MiniBar label={label} v={Math.round(share(data.costs[k], cost))} /></span>
+                <ArrowRight size={16} className="hidden text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-brand sm:block" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+        {showProfit && (
+          <div className="mt-3 flex items-center justify-between rounded-2xl bg-brand/10 px-4 py-3">
+            <span className="text-sm font-semibold text-slate-900">Total cost of sales</span>
+            <span className="tnum text-base font-bold text-brand">{rwf(cost)}</span>
+          </div>
+        )}
       </Panel>
     </div>
   )

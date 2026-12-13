@@ -13,15 +13,22 @@ export const IconCircle = ({ icon: Icon, size = 'md' }: { icon: LucideIcon; size
   </span>
 )
 
-export function Panel({ title, aside, icon, className = '', children }: {
-  title?: string; aside?: ReactNode; icon?: LucideIcon; className?: string; children: ReactNode
+// Flat (no gradient) icon: soft brand-tinted rounded square.
+export const IconChip = ({ icon: Icon, size = 'md' }: { icon: LucideIcon; size?: 'sm' | 'md' }) => (
+  <span className={`grid shrink-0 place-items-center bg-brand/10 text-brand ${size === 'sm' ? 'h-9 w-9 rounded-xl' : 'h-11 w-11 rounded-2xl'}`}>
+    <Icon size={size === 'sm' ? 17 : 20} />
+  </span>
+)
+
+export function Panel({ title, aside, icon, flat = false, className = '', children }: {
+  title?: string; aside?: ReactNode; icon?: LucideIcon; flat?: boolean; className?: string; children: ReactNode
 }) {
   return (
     <section className={`card-shadow rounded-3xl border border-slate-200 bg-white p-6 ${className}`}>
       {title && (
         <div className="mb-5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            {icon && <IconCircle icon={icon} />}
+            {icon && (flat ? <IconChip icon={icon} /> : <IconCircle icon={icon} />)}
             <h2 className="text-base font-semibold text-slate-900">{title}</h2>
           </div>
           {aside != null && <span className="text-right text-xs text-slate-500">{aside}</span>}
