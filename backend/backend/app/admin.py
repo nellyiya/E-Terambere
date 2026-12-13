@@ -109,16 +109,17 @@ class ReportWorkVerifyIn(BaseModel):
     notes: str | None = Field(default=None, max_length=2000)
 
 # ---------- helpers
-def physical_progress(start_date: date | None, end_date: date | None) -> float:
+def physical_progress(start_date: date | None, end_date: date | None, on: date | None = None) -> float:
     """Physical progress based on elapsed days in the planned project timeline."""
+    on = on or date.today()
     if not start_date or not end_date:
         return 0.0
 
     total_days = (end_date - start_date).days
     if total_days <= 0:
-        return 100.0 if date.today() >= end_date else 0.0
+        return 100.0 if on >= end_date else 0.0
 
-    elapsed_days = (date.today() - start_date).days
+    elapsed_days = (on - start_date).days
     elapsed_days = max(0, min(elapsed_days, total_days))
 
     return round(elapsed_days * 100 / total_days, 6)
@@ -1932,6 +1933,32 @@ def dashboard(db: Session = Depends(get_db)):
                     "pending": db.scalar(select(func.count()).select_from(Report).where(Report.status == "Pending")) or 0, "cost": sum(by_cat.values()),
                     "supervisors": db.scalar(select(func.count()).select_from(Supervisor)) or 0, "active_supervisors": db.scalar(select(func.count()).select_from(Supervisor).where(Supervisor.active)) or 0},
             "reports_per_day": [{"date": d, "count": n} for d, n in per_day], "cost_by_category": [{"category": c, "amount": by_cat.get(c, 0)} for c in ALL_CATEGORIES]}
+
+@router.get("/dashboard/progress")
+def dashboard_progress(db: Session = Depends(get_db)):
+    """Average physical and financial progress at the end of each month (last 12 months at most),
+    worked out the same way as the two dashboard circles."""
+    projects = db.scalars(select(Project)).all()
+    if not projects:
+        return []
+    today = date.today()
+    first = min((p.start_date for p in projects if p.start_date), default=today)
+    this_month = today.year * 12 + today.month - 1
+    start = max(min(first.year * 12 + first.month - 1, this_month), this_month - 11)
+    ids = [p.id for p in projects]
+    out = []
+    for m in range(start, this_month + 1):
+        # the current month is "now", so its point matches the circles
+        day = today if m == this_month else date((m + 1) // 12, (m + 1) % 12 + 1, 1) - timedelta(days=1)
+        spent: dict[int, float] = defaultdict(float)
+        for _, pid, _, amount in cost_events(db, ids, d_to=None if m == this_month else day):
+            spent[pid] += float(amount)
+        out.append({
+            "month": f"{m // 12}-{m % 12 + 1:02d}",
+            "physical": round(sum(physical_progress(p.start_date, p.end_date, day) for p in projects) / len(projects), 1),
+            "financial": round(sum(float(fin_progress(p.contract_value, spent[p.id])) for p in projects) / len(projects), 1),
+        })
+    return out
 
 # ---------- Other Costs: entered by hand by Admin (never created from reports)
 class CostIn(BaseModel):

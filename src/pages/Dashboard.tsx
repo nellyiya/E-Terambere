@@ -2,9 +2,10 @@ import type { CSSProperties, ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import {
-  Area,
-  AreaChart,
   CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -19,7 +20,7 @@ import {
 } from 'lucide-react'
 import { Skeleton, tip } from '../components/ui'
 import StatStrip from '../components/StatStrip'
-import { errMsg } from '../lib/api'
+import { api, errMsg } from '../lib/api'
 import { getDashboard } from '../services/dashboardApi'
 import { getSettings } from '../services/settings'
 
@@ -80,11 +81,6 @@ const mon = [
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
 ]
 
-const day = (s: string) => {
-  const [m, dd] = s.split('-')
-  return `${mon[Number(m) - 1]} ${Number(dd)}`
-}
-
 const clamp = (n: number) => Math.max(0, Math.min(100, Math.round(n || 0)))
 
 const Empty = ({ text }: { text: string }) => (
@@ -104,6 +100,13 @@ const grid = (
     strokeDasharray="3 3"
   />
 )
+
+const ORANGE = '#e8852b'
+
+type MonthPoint = { month: string; physical: number; financial: number }
+
+// "2026-03" shows as "Mar 26"
+const monthLabel = (s: string) => `${mon[Number(s.slice(5, 7)) - 1]} ${s.slice(2, 4)}`
 
 // Circular progress indicator with the percentage in the middle.
 const Ring = ({
@@ -174,6 +177,11 @@ export default function Dashboard() {
     queryFn: getSettings,
   })
 
+  const { data: history, error: historyError } = useQuery({
+    queryKey: ['dashboard', 'progress'],
+    queryFn: async () => (await api.get('/dashboard/progress')).data as MonthPoint[],
+  })
+
   if (error)
     return (
       <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">
@@ -201,14 +209,7 @@ export default function Dashboard() {
 
   const k = d.kpi
 
-  const days = d.reportsPerDay.map(x => ({
-    label: day(x.date),
-    reports: x.reports,
-  }))
-
-  const busiest = days.length
-    ? days.reduce((a, b) => (b.reports > a.reports ? b : a))
-    : null
+  const months = (history ?? []).map(x => ({ ...x, label: monthLabel(x.month) }))
 
   const cards: [string, number, string, LucideIcon, string][] = [
     [
@@ -306,119 +307,46 @@ export default function Dashboard() {
       {/* CHARTS */}
       <div className="grid grid-cols-1 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-3">
 
-        {/* REPORTS SUBMITTED - AREA CHART */}
+        {/* PHYSICAL AND FINANCIAL PROGRESS BY MONTH */}
         <Panel
           i={2}
-          title="Reports submitted per day"
-          sub="How many reports supervisors sent in on each day"
-          icon={FileText}
-          to="/reports"
+          title="Physical and financial progress"
+          sub="Average across your projects at the end of each month"
+          icon={ClipboardCheck}
           className="min-h-[20rem] lg:col-span-2 lg:min-h-0"
         >
-          {days.length === 0 ? (
-            <Empty text="No reports yet. They appear here when reports are added." />
+          {months.length === 0 ? (
+            <Empty text={historyError ? errMsg(historyError) : history ? 'No projects yet.' : 'Loading...'} />
           ) : (
             <div className="relative min-h-[12rem] flex-1">
               <div className="absolute inset-0">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart
-                  data={days}
-                  margin={{ top: 12, right: 10, left: -15, bottom: 5 }}
-                >
-                  <defs>
-                    <linearGradient
-                      id="reportAreaFill"
-                      x1="0"
-                      y1="0"
-                      x2="0"
-                      y2="1"
-                    >
-                      <stop
-                        offset="0%"
-                        stopColor={BRAND}
-                        stopOpacity={0.3}
-                      />
-                      <stop
-                        offset="100%"
-                        stopColor={BRAND}
-                        stopOpacity={0.02}
-                      />
-                    </linearGradient>
-                  </defs>
-
-                  {grid}
-
-                  <XAxis
-                    dataKey="label"
-                    fontSize={11}
-                    tickLine={false}
-                    axisLine={false}
-                    tick={{ fill: '#727886' }}
-                    dy={8}
-                  />
-
-                  <YAxis
-                    fontSize={11}
-                    allowDecimals={false}
-                    tickLine={false}
-                    axisLine={false}
-                    tick={{ fill: '#727886' }}
-                    width={35}
-                  />
-
-                  <Tooltip
-                    {...tip}
-                    cursor={{ stroke: BRAND, strokeOpacity: 0.25 }}
-                    formatter={(v: number) => [
-                      `${v} reports`,
-                      'Submitted',
-                    ]}
-                  />
-
-                  <Area
-                    type="monotone"
-                    dataKey="reports"
-                    name="Reports"
-                    stroke={BRAND}
-                    strokeWidth={2}
-                    fill="url(#reportAreaFill)"
-                    dot={{
-                      r: 5,
-                      fill: BRAND,
-                      stroke: '#ffffff',
-                      strokeWidth: 2,
-                    }}
-                    activeDot={{
-                      r: 7,
-                      fill: BRAND,
-                      stroke: '#ffffff',
-                      strokeWidth: 2,
-                    }}
-                    animationDuration={900}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={months} margin={{ top: 12, right: 10, left: -10, bottom: 5 }}>
+                    {grid}
+                    <XAxis
+                      dataKey="label"
+                      fontSize={11}
+                      tickLine={false}
+                      axisLine={false}
+                      tick={{ fill: '#727886' }}
+                      dy={8}
+                    />
+                    <YAxis
+                      fontSize={11}
+                      domain={[0, (max: number) => Math.max(100, Math.ceil(max))]}
+                      tickFormatter={(v: number) => `${v}%`}
+                      tickLine={false}
+                      axisLine={false}
+                      tick={{ fill: '#727886' }}
+                      width={45}
+                    />
+                    <Tooltip {...tip} formatter={(v: number, name: string) => [`${v}%`, name]} />
+                    <Legend wrapperStyle={{ fontSize: 12, paddingTop: 12 }} />
+                    <Line dataKey="physical" name="Physical progress" stroke={BRAND} strokeWidth={2} dot={{ r: 4, fill: BRAND }} />
+                    <Line dataKey="financial" name="Financial progress" stroke={ORANGE} strokeWidth={2} dot={{ r: 4, fill: ORANGE }} />
+                  </LineChart>
+                </ResponsiveContainer>
               </div>
-            </div>
-          )}
-
-          {busiest && (
-            <div className="mt-3 flex shrink-0 flex-wrap items-center gap-2 rounded-xl bg-slate-50 px-4 py-2">
-              <span className="grid h-8 w-8 place-items-center rounded-lg bg-brand/10 text-brand">
-                <FileText size={16} />
-              </span>
-
-              <p className="text-sm text-slate-500">
-                Busiest day:{' '}
-                <span className="font-semibold text-[#1c2e4e]">
-                  {busiest.label}
-                </span>{' '}
-                with{' '}
-                <span className="font-semibold text-brand">
-                  {busiest.reports}
-                </span>{' '}
-                reports.
-              </p>
             </div>
           )}
         </Panel>
