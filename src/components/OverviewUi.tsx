@@ -65,7 +65,7 @@ export function Metric({ icon, label, value, tone, tint = 0 }: { icon: LucideIco
           <IconCircle icon={icon} size="sm" />
           <p className="text-xs font-medium leading-tight text-slate-600">{label}</p>
         </div>
-        <p className={`tnum mt-3 flex flex-wrap items-baseline gap-1.5 text-lg font-bold ${tone ?? 'text-brand'}`}>
+        <p className={`tnum mt-3 flex flex-wrap items-baseline gap-1.5 text-lg font-bold ${tone ?? 'text-slate-900'}`}>
           <span>{num}</span>
           {unit && <span className="text-xs font-medium text-slate-500">{unit}</span>}
         </p>

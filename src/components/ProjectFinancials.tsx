@@ -186,7 +186,7 @@ export default function ProjectFinancials({
                   <IconChip icon={ROW_ICON[k]} size="xs" />
                   <span className="truncate text-sm text-slate-700">{label}</span>
                 </span>
-                <span className={`tnum text-right text-sm ${data.costs[k] ? 'font-semibold text-slate-900' : 'font-medium text-slate-400'}`}>{rwf(data.costs[k])}</span>
+                <span className="tnum text-right text-sm font-semibold text-slate-900">{rwf(data.costs[k])}</span>
                 <span className="col-span-2 sm:col-span-1"><MiniBar label={label} v={Math.round(share(data.costs[k], cost))} /></span>
                 <ArrowRight size={16} className="hidden text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-brand sm:block" />
               </Link>
@@ -196,7 +196,7 @@ export default function ProjectFinancials({
         {showProfit && (
           <div className="mt-2 flex items-center justify-between rounded-2xl bg-brand/10 px-3 py-2.5">
             <span className="text-sm font-semibold text-slate-900">Total cost of sales</span>
-            <span className="tnum text-base font-bold text-brand">{rwf(cost)}</span>
+            <span className="tnum text-base font-bold text-slate-900">{rwf(cost)}</span>
           </div>
         )}
       </Panel>
