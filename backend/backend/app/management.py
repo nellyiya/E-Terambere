@@ -802,7 +802,7 @@ class EquipmentRegisterIn(BaseModel):
 class MaterialRegisterIn(BaseModel):
     description: str = Field(min_length=1, max_length=160)
     unit: str = Field(min_length=1, max_length=20)
-    opening_stock: float = Field(ge=0)
+    opening_stock: float = Field(default=0, ge=0)  # no longer typed on the page
     rate: Decimal = Field(ge=Decimal("0"))
 
 
@@ -849,9 +849,19 @@ def material_register_out(
         )
     ) or 0
 
-    # Amount is the registered quantity (stored in opening_stock) x the register rate.
+    # Quantity on the Materials page is what APPROVED reports received (stock_in).
+    # Amount adds up each line at the rate saved on it, the same way finance does.
     rate_decimal = Decimal(str(row.rate or Decimal("0")))
-    amount = Decimal(str(row.opening_stock)) * rate_decimal
+    lines = db.execute(
+        select(ReportMaterial.quantity, ReportMaterial.rate_snapshot)
+        .join(Report, Report.id == ReportMaterial.report_id)
+        .where(
+            ReportMaterial.material_register_id == row.id,
+            ReportMaterial.kind == "received",
+            Report.status == APPROVED,
+        )
+    ).all()
+    amount = Decimal(sum(round(float(q) * r) for q, r in lines if r is not None))
 
     # Keep the existing stock calculations unchanged.
     opening = float(row.opening_stock)

@@ -27,7 +27,6 @@ const queryKey = (project: string) => ['material-register', project]
 const emptyForm = {
   description: '',
   unit: '',
-  opening_stock: '',
   rate: '0',
 }
 
@@ -96,7 +95,7 @@ export default function Materials() {
       const payload: MaterialRegisterInput = {
         description: form.description.trim(),
         unit: form.unit.trim(),
-        opening_stock: Number(form.opening_stock),
+        opening_stock: editing?.opening_stock ?? 0,
         rate: form.rate.trim() || '0',
       }
 
@@ -131,7 +130,6 @@ export default function Materials() {
     setForm({
       description: item.description,
       unit: item.unit,
-      opening_stock: String(item.opening_stock),
       rate: decimalValue(item.rate),
     })
 
@@ -149,13 +147,6 @@ export default function Materials() {
 
     if (!form.description.trim() || !form.unit.trim()) {
       return setFormError('Complete the material description and unit.')
-    }
-
-    if (
-      !Number.isFinite(Number(form.opening_stock)) ||
-      Number(form.opening_stock) < 0
-    ) {
-      return setFormError('Quantity must be zero or greater.')
     }
 
     if (
@@ -249,7 +240,7 @@ export default function Materials() {
             </button>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <label className="block text-sm">
               Material Description
               <input
@@ -277,21 +268,6 @@ export default function Materials() {
             </label>
 
             <label className="block text-sm">
-              Quantity
-              <input
-                className={input}
-                type="number"
-                min="0"
-                step="any"
-                value={form.opening_stock}
-                onChange={e =>
-                  setForm(v => ({ ...v, opening_stock: e.target.value }))
-                }
-                placeholder="Enter quantity"
-              />
-            </label>
-
-            <label className="block text-sm">
               Rate (RWF)
               <input
                 className={input}
@@ -308,7 +284,7 @@ export default function Materials() {
           </div>
 
           <p className="mt-3 text-xs text-slate-500">
-            Amount is calculated automatically as Quantity × Rate.
+            Quantity and Amount come from materials received in approved reports.
           </p>
 
           {formError && (
@@ -396,7 +372,7 @@ export default function Materials() {
                       <td className="px-5 py-4">{item.unit}</td>
 
                       <td className="px-5 py-4 text-right tabular-nums">
-                        {quantity(item.opening_stock)}
+                        {quantity(item.stock_in)}
                       </td>
 
                       <td className="px-5 py-4 text-right tabular-nums whitespace-nowrap">
