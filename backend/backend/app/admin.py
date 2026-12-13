@@ -180,6 +180,48 @@ def stats(db: Session, ids: list[int]) -> dict[int, dict]:
     parts = totals_by_project(cost_events(db, ids))
     return {i: dict(earned=float(earned.get(i) or 0), spent=sum(parts[i].values()) if i in parts else 0, parts=dict(parts[i]) if i in parts else {}, reports=reports.get(i, 0), approved=approved.get(i, 0), sites=sites.get(i, 0)) for i in ids}
 
+def earned_as_of(db: Session, pid: int, as_of: date | None) -> Decimal:
+    """Turnover of one project counting only work dated on or before `as_of` (None = no limit).
+    Same rule as stats(): per BOQ item the larger of approved-reported and admin-verified quantity,
+    capped at the BOQ quantity, times the rate. Used to get turnover inside a date range
+    (earned up to the end date minus earned up to the day before the start date)."""
+    def q(stmt):
+        return {r[0]: r[1] for r in db.execute(stmt).all()}
+    rep_w = [BoqItem.project_id == pid, Report.status == APPROVED]
+    man_w = [BoqItem.project_id == pid]
+    ver_w = [BoqItem.project_id == pid, Report.status == APPROVED]
+    if as_of:
+        rep_w.append(Report.report_date <= as_of)
+        man_w.append(BoqVerifiedProgress.verification_date <= as_of)
+        ver_w.append(ReportWorkVerification.verification_date <= as_of)
+    reported_qty = q(
+        select(ReportWork.boq_item_id, func.sum(ReportWork.quantity))
+        .join(Report, Report.id == ReportWork.report_id)
+        .join(BoqItem, BoqItem.id == ReportWork.boq_item_id)
+        .where(*rep_w).group_by(ReportWork.boq_item_id)
+    )
+    manual_qty = q(
+        select(BoqVerifiedProgress.boq_item_id, func.sum(BoqVerifiedProgress.verified_quantity))
+        .join(BoqItem, BoqItem.id == BoqVerifiedProgress.boq_item_id)
+        .where(*man_w).group_by(BoqVerifiedProgress.boq_item_id)
+    )
+    report_ver_qty = q(
+        select(ReportWork.boq_item_id, func.sum(ReportWorkVerification.verified_quantity))
+        .join(ReportWork, ReportWork.id == ReportWorkVerification.report_work_id)
+        .join(Report, Report.id == ReportWork.report_id)
+        .join(BoqItem, BoqItem.id == ReportWork.boq_item_id)
+        .where(*ver_w).group_by(ReportWork.boq_item_id)
+    )
+    total = Decimal("0")
+    for item_id, rate, boq_qty in db.execute(select(BoqItem.id, BoqItem.rate, BoqItem.quantity).where(BoqItem.project_id == pid)).all():
+        reported = Decimal(str(reported_qty.get(item_id) or 0))
+        verified = Decimal(str(manual_qty.get(item_id) or 0)) + Decimal(str(report_ver_qty.get(item_id) or 0))
+        qty = max(reported, verified)
+        if boq_qty is not None:
+            qty = min(qty, Decimal(str(boq_qty)))
+        total += qty * Decimal(str(rate or 0))
+    return total
+
 def project_out(p: Project, s: dict) -> dict:
     return dict(id=p.code, name=p.name, project_type=p.project_type, client=p.client, consultant=p.consultant, location=p.location or p.district, start_date=p.start_date, end_date=p.end_date,
                 duration_days=(p.end_date - p.start_date).days if p.start_date and p.end_date else None, status=p.status, contract_value=p.contract_value, progress=physical_progress(p.start_date, p.end_date), financial_progress=fin_progress(p.contract_value, s["earned"]), spent=s["spent"],
@@ -1905,11 +1947,17 @@ def finance_list(search: str = "", pa=Depends(page_args), db: Session = Depends(
             "totals": {"contract_value": tot("contract_value"), "spent": tot("spent"), "earned": tot("earned"), "profit": tot("profit")}}
 
 @router.get("/finance/projects/{code}")
-def finance_one(code: str, db: Session = Depends(get_db)):
+def finance_one(code: str, period: dict = Depends(period_args), db: Session = Depends(get_db)):
     p = find_project(db, code)
     out = finance_of(p, stats(db, [p.id])[p.id])
-    parts = totals_by_project(cost_events(db, [p.id])).get(p.id, {})
+    a, b = period["from"], period["to"]  # both None = all time (the default, unchanged behaviour)
+    parts = totals_by_project(cost_events(db, [p.id], d_from=a, d_to=b)).get(p.id, {})
+    if a or b:
+        spent = Decimal(str(sum(parts.values())))
+        earned = earned_as_of(db, p.id, b) - (earned_as_of(db, p.id, a - timedelta(days=1)) if a else Decimal("0"))
+        out.update(spent=float(spent), earned=float(earned), profit=float(earned - spent))
     out["breakdown"] = [{"category": c, "amount": parts.get(c, 0)} for c in ALL_CATEGORIES]
+    out["period"] = {"key": period["key"], "from": a, "to": b}
     return out
 
 # ---------- dashboard
