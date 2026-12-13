@@ -48,7 +48,7 @@ const TINTS = [
   'linear-gradient(135deg, #edf6f4 0%, #d6e9e5 100%)',
 ]
 
-export function Metric({ icon, label, value, tone, tint = 0 }: { icon: LucideIcon; label: string; value: string; tone?: string; tint?: number }) {
+export function Metric({ icon, label, value, tint = 0 }: { icon: LucideIcon; label: string; value: string; tint?: number }) {
   // "2,457,627,119 RWF" -> big number + small unit
   const m = value.match(/^(.*?)\s*(RWF|%)$/)
   const num = m ? m[1] : value
@@ -65,7 +65,7 @@ export function Metric({ icon, label, value, tone, tint = 0 }: { icon: LucideIco
           <IconCircle icon={icon} size="sm" />
           <p className="text-xs font-medium leading-tight text-slate-600">{label}</p>
         </div>
-        <p className={`tnum mt-3 flex flex-wrap items-baseline gap-1.5 text-lg font-bold ${tone ?? 'text-slate-900'}`}>
+        <p className={`tnum mt-3 flex flex-wrap items-baseline gap-1.5 text-lg font-bold text-slate-900`}>
           <span>{num}</span>
           {unit && <span className="text-xs font-medium text-slate-500">{unit}</span>}
         </p>

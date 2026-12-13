@@ -4,7 +4,8 @@ so their totals can never disagree.
 What counts:
   labour         headcount x wage from APPROVED reports
   equipment      operating hours x the hire rate Admin recorded, from APPROVED reports (no rate recorded = no amount)
-  materials      quantity RECEIVED x the unit rate Admin recorded, from APPROVED reports (materials used are tracked but are not a second cost)
+  materials      quantity RECEIVED x the unit rate Admin recorded, from APPROVED reports. A material that was never recorded as received on the
+                 project is charged on the quantity USED instead. A material that has received lines is only charged on those, so it is never counted twice
   other          costs Admin entered by hand, on the Other Costs page or in APPROVED reports
   subcontractors subcontracted work in APPROVED reports (quantity x the contract rate), plus any dated cost records Admin entered (never the whole agreed amount)
 """
@@ -17,7 +18,7 @@ from typing import Literal
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from .models import CostEntry, ProjectRate, Report, ReportEquipment, ReportMaterial, ReportSubcontractWork, ReportWorker, Subcontractor, SubcontractorCost, ProjectContractItem
+from .models import CostEntry, MaterialRegister, ProjectRate, Report, ReportEquipment, ReportMaterial, ReportSubcontractWork, ReportWorker, Subcontractor, SubcontractorCost, ProjectContractItem
 APPROVED = "Approved"
 CATEGORIES = ["equipment", "labour", "materials", "other", "subcontractors"]
 LABELS = {"equipment": "Equipment", "labour": "Casual Labour", "materials": "Material Costs", "other": "Other Costs", "subcontractors": "Subcontractors"}
@@ -46,6 +47,29 @@ def equipment_amount(hours, rate: int, unit: str | None) -> int:
     if unit == "day":
         return int(rate) if float(hours) > 0 else 0
     return round(float(hours) * rate)
+
+def received_material_keys(db: Session, pids: list[int] | None) -> set[tuple[int, str]]:
+    """(project_id, material key) of every material that has at least one RECEIVED line in an approved report.
+    Looked at across all dates, so a period filter cannot change which kind of line is charged."""
+    q = (
+        select(Report.project_id, ReportMaterial.name, ReportMaterial.unit)
+        .join(ReportMaterial, ReportMaterial.report_id == Report.id)
+        .where(Report.status == APPROVED, ReportMaterial.kind == "received")
+    )
+    if pids is not None:
+        q = q.where(Report.project_id.in_(pids))
+    return {(p, mkey(n, u)) for p, n, u in db.execute(q).all()}
+
+def material_line_charge(kind: str, snapshot, register_rate, has_received: bool) -> tuple[bool, int | None]:
+    """(is this line charged, rate to charge it at). Received lines are always charged. Used lines are charged only
+    when the material was never received on the project. A line with no saved rate falls back to the Materials register price."""
+    if kind == "received":
+        return True, snapshot
+    if has_received:
+        return False, None
+    if snapshot is not None:
+        return True, snapshot
+    return True, (round(float(register_rate)) if register_rate is not None else None)
 
 def require_approved_report(db: Session, project_id: int) -> None:
     approved_report_id = db.scalar(
@@ -118,17 +142,24 @@ def cost_events(db: Session, pids: list[int] | None, d_from: date | None = None,
         if rate is not None:
             ev.append((d, pid, "equipment", equipment_amount(hours, rate, rate_unit)))
 
-    for d, pid, qty, rate in db.execute(
+    received_keys = received_material_keys(db, pids)
+    for d, pid, kind, name, unit, qty, snap, reg_rate in db.execute(
         select(
             Report.report_date,
             Report.project_id,
+            ReportMaterial.kind,
+            ReportMaterial.name,
+            ReportMaterial.unit,
             ReportMaterial.quantity,
             ReportMaterial.rate_snapshot,
+            MaterialRegister.rate,
         )
         .join(ReportMaterial, ReportMaterial.report_id == Report.id)
-        .where(*rc, ReportMaterial.kind == "received")
+        .outerjoin(MaterialRegister, MaterialRegister.id == ReportMaterial.material_register_id)
+        .where(*rc)
     ).all():
-        if rate is not None:
+        charged, rate = material_line_charge(kind, snap, reg_rate, (pid, mkey(name, unit)) in received_keys)
+        if charged and rate is not None:
             ev.append((d, pid, "materials", round(float(qty) * rate)))
     # Subcontracted work: quantity x contract rate, but never more than the contract
     # quantity of the item in total. Reports are walked in date order across ALL dates

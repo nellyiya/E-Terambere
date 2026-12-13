@@ -159,7 +159,6 @@ export default function ProjectFinancials({
   const turnover = data.earned
   const profit = grossProfit(turnover, cost)
   const margin = grossMargin(turnover, profit)
-  const tone = profit < 0 ? 'text-red-700' : 'text-emerald-700'
 
   return (
     <div className="space-y-4">
@@ -169,8 +168,8 @@ export default function ProjectFinancials({
         <Metric tint={0} icon={Wallet} label="Contract value" value={rwf(contract)} />
         <Metric tint={1} icon={Receipt} label={showProfit ? 'Total cost of sales' : `${catLabel} cost`} value={rwf(cost)} />
         {showProfit && <Metric tint={2} icon={TrendingUp} label="Turnover (Revenue Earned)" value={rwf(turnover)} />}
-        {showProfit && <Metric tint={3} icon={Coins} label={profit < 0 ? 'Gross loss' : 'Gross profit'} value={rwf(Math.abs(profit))} tone={tone} />}
-        {showProfit && <Metric tint={4} icon={Percent} label="Gross profit margin" value={`${margin.toFixed(1)}%`} tone={tone} />}
+        {showProfit && <Metric tint={3} icon={Coins} label={profit < 0 ? 'Gross loss' : 'Gross profit'} value={rwf(Math.abs(profit))} />}
+        {showProfit && <Metric tint={4} icon={Percent} label="Gross profit margin" value={`${margin.toFixed(1)}%`} />}
       </div>
 
       <Panel title="Cost breakdown" icon={Receipt} flat aside="Share of total cost of sales">

@@ -21,9 +21,11 @@ from .costing import (
     cost_events,
     equipment_amount,
     register_equipment_price,
+    material_line_charge,
     mkey,
     norm,
     period_args,
+    received_material_keys,
     require_approved_report,
 )
 from .db import get_db
@@ -323,17 +325,24 @@ def material_groups(db: Session, pid: int, a, b) -> list[dict]:
             ReportMaterial.quantity,
             ReportMaterial.rate_snapshot,
             ReportMaterial.rate_source,
+            MaterialRegister.rate,
         )
         .join(Report, Report.id == ReportMaterial.report_id)
         .join(Site, Site.id == Report.site_id)
+        .outerjoin(MaterialRegister, MaterialRegister.id == ReportMaterial.material_register_id)
         .where(*rep_cond(pid, a, b))
         .order_by(Report.report_date, Report.id, ReportMaterial.id)
     ).all()
 
+    received_keys = received_material_keys(db, [pid])
     groups: dict[str, dict] = {}
 
-    for d, code, site, kind, name, unit, qty, rate, source in rows:
+    for d, code, site, kind, name, unit, qty, rate, source, reg_rate in rows:
         key = mkey(name, unit)
+        # Received lines are charged. Used lines are charged only when the material was never received.
+        charged, rate = material_line_charge(kind, rate, reg_rate, (pid, key) in received_keys)
+        if charged and rate is not None and source is None:
+            source = "register_rate"
 
         group = groups.setdefault(
             key,
@@ -348,11 +357,7 @@ def material_groups(db: Session, pid: int, a, b) -> list[dict]:
 
         group["received" if kind == "received" else "used"] += float(qty)
 
-        amount = (
-            round(float(qty) * rate)
-            if rate is not None and kind == "received"
-            else None
-        )
+        amount = round(float(qty) * rate) if charged and rate is not None else None
 
         group["records"].append(
             dict(
@@ -364,6 +369,7 @@ def material_groups(db: Session, pid: int, a, b) -> list[dict]:
                 rate_snapshot=rate,
                 rate_source=source,
                 amount=amount,
+                charged=charged,
             )
         )
 
@@ -375,7 +381,7 @@ def material_groups(db: Session, pid: int, a, b) -> list[dict]:
     ):
         received_records = [
             r for r in group["records"]
-            if r["kind"] == "received"
+            if r["charged"]
         ]
 
         priced = [
@@ -416,10 +422,14 @@ def material_groups(db: Session, pid: int, a, b) -> list[dict]:
                     else ("mixed" if sources else None)
                 ),
                 calc=(
-                    f"{fmt(group['received'])} {group['unit']} received x saved report rates = {amount:,} RWF. "
-                    f"Materials used ({fmt(group['used'])} {group['unit']}) are tracked separately."
+                    (
+                        f"{fmt(group['received'])} {group['unit']} received x saved report rates = {amount:,} RWF. "
+                        f"Materials used ({fmt(group['used'])} {group['unit']}) are tracked separately."
+                        if group["received"] > 0
+                        else f"{fmt(group['used'])} {group['unit']} used x the unit rate = {amount:,} RWF (never recorded as received)."
+                    )
                     if amount is not None
-                    else "No saved unit rate is available for these received-material lines. Quantities remain tracked."
+                    else "No unit rate is available for these material lines. Quantities remain tracked."
                 ),
                 records=group["records"],
             )
@@ -597,7 +607,7 @@ def build_table(db: Session, pid: int, a, b) -> dict:
 
     received_records = [
         r for group in mat for r in group["records"]
-        if r["kind"] == "received"
+        if r["charged"]
     ]
 
     eq_rate, eq_var = snapshot_rate_summary(equipment_records)
@@ -690,7 +700,7 @@ def build_table(db: Session, pid: int, a, b) -> dict:
             ),
             note=(
                 f"{mat_unpriced} of {len(received_records)} "
-                "received-material report lines have no saved rate; "
+                "charged material report lines have no saved rate; "
                 "their cost is not included."
                 if mat_unpriced
                 else None
@@ -852,16 +862,23 @@ def material_register_out(
     # Quantity on the Materials page is what APPROVED reports received (stock_in).
     # Amount adds up each line at the rate saved on it, the same way finance does.
     rate_decimal = Decimal(str(row.rate or Decimal("0")))
+    has_received = (row.project_id, mkey(row.description, row.unit)) in received_material_keys(db, [row.project_id])
     lines = db.execute(
-        select(ReportMaterial.quantity, ReportMaterial.rate_snapshot)
+        select(ReportMaterial.kind, ReportMaterial.quantity, ReportMaterial.rate_snapshot)
         .join(Report, Report.id == ReportMaterial.report_id)
         .where(
             ReportMaterial.material_register_id == row.id,
-            ReportMaterial.kind == "received",
             Report.status == APPROVED,
         )
     ).all()
-    amount = Decimal(sum(round(float(q) * r) for q, r in lines if r is not None))
+    amount = Decimal(0)
+    charged_quantity = Decimal(0)
+    for kind, q, snap in lines:
+        charged, line_rate = material_line_charge(kind, snap, row.rate, has_received)
+        if charged:
+            charged_quantity += Decimal(str(q))
+            if line_rate is not None:
+                amount += round(float(q) * line_rate)
 
     # Keep the existing stock calculations unchanged.
     opening = float(row.opening_stock)
@@ -878,6 +895,7 @@ def material_register_out(
         "unit": row.unit,
         "opening_stock": opening,
         "stock_in": stock_in,
+        "charged_quantity": float(charged_quantity),
         "balance": balance,
         "used": used,
         "closing_stock": closing,
@@ -2041,11 +2059,6 @@ def snapshot_report_rates(
     )
 
     for line in material_lines:
-        if line.kind != "received":
-            line.rate_snapshot = None
-            line.rate_source = None
-            continue
-
         # The price Admin recorded in the Materials register comes first;
         # the project rate list is the fallback.
         register = (
