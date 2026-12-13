@@ -1,13 +1,13 @@
 ﻿import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, Coins, Percent, Receipt, TrendingUp, Wallet, PieChart } from 'lucide-react'
 import { costOfSales, grossMargin, grossProfit, share, type CostTotals } from '../lib/finance'
 import { api } from '../lib/api'
 import { dmy } from '../lib/period'
 import { rwf } from '../services/costs'
 import { periodReady, type Period, type PeriodKey } from '../services/managementApi'
-import { Bar, Card, Stat } from './ui/Card'
+import { MiniBar, Metric, Panel } from './OverviewUi'
 
 const ROWS: [keyof CostTotals, string, string][] = [
   ['equipment', 'Equipment', 'equipment'],
@@ -29,7 +29,7 @@ const PERIODS: [PeriodKey, string][] = [
 type Category = 'all' | keyof CostTotals
 
 const field =
-  'rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/20'
+  'rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/20'
 
 interface FinanceData {
   costs: CostTotals
@@ -81,73 +81,74 @@ export default function ProjectFinancials({
     setCategory('all')
   }
 
-  const filterBar = (
-    <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4">
-      <label className="text-xs text-slate-500">
-        <span className="mb-1 block">Period</span>
-        <select
-          aria-label="Period"
-          value={period.key}
-          onChange={e => setPeriod({ ...period, key: e.target.value as PeriodKey })}
-          className={field}
-        >
-          {PERIODS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-        </select>
-      </label>
+  const catLabel = ROWS.find(r => r[0] === category)?.[1].replace(' (recorded costs)', '')
+  const rangeText = !ready
+    ? 'Choose both a start date and an end date'
+    : data?.period.from && data.period.to
+      ? `${dmy(data.period.from)} to ${dmy(data.period.to)}`
+      : 'All dates'
 
-      {period.key === 'custom' && (
-        <>
-          <label className="text-xs text-slate-500">
-            <span className="mb-1 block">From</span>
+  const filterBar = (
+    <div className="card-shadow rounded-3xl border border-slate-200 bg-white px-5 py-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <div role="group" aria-label="Period" className="flex max-w-full gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1">
+          {PERIODS.map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              aria-pressed={period.key === k}
+              onClick={() => setPeriod({ ...period, key: k })}
+              className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm transition ${period.key === k ? 'bg-white font-medium text-brand shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {period.key === 'custom' && (
+          <div className="flex items-center gap-2 text-sm text-slate-500">
             <input type="date" aria-label="From date" value={period.from} max={period.to || undefined}
               onChange={e => setPeriod({ ...period, from: e.target.value })} className={field} />
-          </label>
-          <label className="text-xs text-slate-500">
-            <span className="mb-1 block">To</span>
+            <span>to</span>
             <input type="date" aria-label="To date" value={period.to} min={period.from || undefined}
               onChange={e => setPeriod({ ...period, to: e.target.value })} className={field} />
-          </label>
-        </>
-      )}
+          </div>
+        )}
 
-      <label className="text-xs text-slate-500">
-        <span className="mb-1 block">Cost category</span>
         <select
           aria-label="Cost category"
           value={category}
           onChange={e => setCategory(e.target.value as Category)}
-          className={field}
+          className={`${field} sm:ml-auto`}
         >
-          <option value="all">All categories</option>
+          <option value="all">All cost categories</option>
           {ROWS.map(([k, label]) => <option key={k} value={k}>{label.replace(' (recorded costs)', '')}</option>)}
         </select>
-      </label>
 
-      {filtered && (
-        <button onClick={reset} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600 hover:bg-slate-50">
-          Reset
-        </button>
+        {filtered && (
+          <button type="button" onClick={reset} className="text-sm font-medium text-brand hover:underline">
+            Reset
+          </button>
+        )}
+      </div>
+
+      {(filtered || !ready) && (
+        <p className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500">
+          <i className="h-1.5 w-1.5 rounded-full bg-brand" />
+          <span>Showing <span className="font-medium text-[#1c2e4e]">{rangeText}</span>{category !== 'all' ? <> &middot; <span className="font-medium text-[#1c2e4e]">{catLabel}</span> only</> : null}</span>
+        </p>
       )}
-
-      <p className="ml-auto text-xs text-slate-500">
-        {!ready
-          ? 'Choose both a start date and an end date.'
-          : data?.period.from && data.period.to
-            ? `Showing ${dmy(data.period.from)} to ${dmy(data.period.to)}`
-            : 'Showing all dates'}
-        {category !== 'all' ? ` - ${ROWS.find(r => r[0] === category)?.[1].replace(' (recorded costs)', '')} only` : ''}
-      </p>
     </div>
   )
 
   if (isLoading)
-    return <Card title="Financial overview"><p className="text-sm text-slate-500">Loading...</p></Card>
+    return <Panel title="Financial overview" icon={PieChart}><p className="text-sm text-slate-500">Loading...</p></Panel>
 
   if (error)
-    return <div className="space-y-4">{filterBar}<Card title="Financial overview"><p className="text-sm text-red-700">Could not load cost totals.</p></Card></div>
+    return <div className="space-y-4">{filterBar}<Panel title="Financial overview" icon={PieChart}><p className="text-sm text-red-700">Could not load cost totals.</p></Panel></div>
 
   if (!data)
-    return <div className="space-y-4">{filterBar}<Card title="Financial overview"><p className="text-sm text-slate-500">{ready ? 'Cost totals are not connected yet.' : 'Pick the dates to see the totals.'}</p></Card></div>
+    return <div className="space-y-4">{filterBar}<Panel title="Financial overview" icon={PieChart}><p className="text-sm text-slate-500">{ready ? 'Cost totals are not connected yet.' : 'Pick the dates to see the totals.'}</p></Panel></div>
 
   const rows = category === 'all' ? ROWS : ROWS.filter(r => r[0] === category)
   const cost = category === 'all' ? costOfSales(data.costs) : data.costs[category]
@@ -162,35 +163,27 @@ export default function ProjectFinancials({
     <div className="space-y-4">
       {filterBar}
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <Stat label="Contract value" value={rwf(contract)} />
-        <Stat label={category === 'all' ? 'Total cost of sales' : 'Cost of sales (selected)'} value={rwf(cost)} />
-        <Stat label="Turnover (Revenue Earned)" value={category === 'all' ? rwf(turnover) : '-'} />
-        <Stat
-          label={showProfit && profit < 0 ? 'Gross loss' : 'Gross profit'}
-          value={showProfit ? rwf(Math.abs(profit)) : '-'}
-          tone={showProfit ? tone : undefined}
-        />
-        <Stat
-          label="Gross profit margin"
-          value={showProfit ? `${margin.toFixed(1)}%` : '-'}
-          tone={showProfit ? tone : undefined}
-        />
-      </div>
+      <section className={`card-shadow grid gap-6 rounded-3xl border border-slate-200 bg-white p-6 sm:grid-cols-2 ${showProfit ? 'lg:grid-cols-5' : ''}`}>
+        <Metric icon={Wallet} label="Contract value" value={rwf(contract)} />
+        <Metric icon={Receipt} label={showProfit ? 'Total cost of sales' : `${catLabel} cost`} value={rwf(cost)} />
+        {showProfit && <Metric icon={TrendingUp} label="Turnover (Revenue Earned)" value={rwf(turnover)} />}
+        {showProfit && <Metric icon={Coins} label={profit < 0 ? 'Gross loss' : 'Gross profit'} value={rwf(Math.abs(profit))} tone={tone} />}
+        {showProfit && <Metric icon={Percent} label="Gross profit margin" value={`${margin.toFixed(1)}%`} tone={tone} />}
+      </section>
 
-      <Card title="Cost breakdown" aside="Share of total cost of sales">
+      <Panel title="Cost breakdown" icon={Receipt} aside="Share of total cost of sales">
         <table className="w-full">
           <tbody>
             {rows.map(([k, label, tab]) => (
-              <tr key={k} className="border-b border-slate-50 last:border-0">
-                <td className="py-2.5 pr-3 text-sm text-slate-600">{label}</td>
-                <td className="tnum py-2.5 pr-3 text-right text-sm font-medium text-[#1c2e4e]">
+              <tr key={k} className="border-b border-slate-100 last:border-0">
+                <td className="py-3 pr-3 text-sm text-slate-700">{label}</td>
+                <td className="tnum py-3 pr-3 text-right text-sm font-semibold text-slate-900">
                   {rwf(data.costs[k])}
                 </td>
-                <td className="hidden w-44 py-2.5 pr-3 sm:table-cell">
-                  <Bar label={label} v={Math.round(share(data.costs[k], cost))} compact />
+                <td className="hidden w-56 py-3 pr-3 sm:table-cell">
+                  <MiniBar label={label} v={Math.round(share(data.costs[k], cost))} />
                 </td>
-                <td className="w-8 py-2.5 text-right">
+                <td className="w-8 py-3 text-right">
                   <Link
                     to={`${base}/${tab}${search}`}
                     aria-label={`Open ${label}`}
@@ -201,17 +194,19 @@ export default function ProjectFinancials({
                 </td>
               </tr>
             ))}
-            <tr>
-              <td className="pt-3 text-sm font-semibold text-[#1c2e4e]">Total cost of sales</td>
-              <td className="tnum pt-3 text-right text-sm font-semibold text-[#1c2e4e]">
-                {rwf(cost)}
-              </td>
-              <td className="hidden sm:table-cell" />
-              <td />
-            </tr>
+            {showProfit && (
+              <tr>
+                <td className="pt-3 text-sm font-semibold text-[#1c2e4e]">Total cost of sales</td>
+                <td className="tnum pt-3 text-right text-sm font-semibold text-[#1c2e4e]">
+                  {rwf(cost)}
+                </td>
+                <td className="hidden sm:table-cell" />
+                <td />
+              </tr>
+            )}
           </tbody>
         </table>
-      </Card>
+      </Panel>
     </div>
   )
 }
