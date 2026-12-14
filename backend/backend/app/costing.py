@@ -4,8 +4,8 @@ so their totals can never disagree.
 What counts:
   labour         headcount x wage from APPROVED reports
   equipment      operating hours x the hire rate Admin recorded, from APPROVED reports (no rate recorded = no amount)
-  materials      quantity RECEIVED x the unit rate Admin recorded, from APPROVED reports. A material that was never recorded as received on the
-                 project is charged on the quantity USED instead. A material that has received lines is only charged on those, so it is never counted twice
+  materials      quantity USED x the unit rate, from APPROVED reports (the rate saved on the line, else the Materials register price).
+                 Received lines are stock coming in: they are shown but never charged, so a material is never counted twice
   other          costs Admin entered by hand, on the Other Costs page or in APPROVED reports
   subcontractors subcontracted work in APPROVED reports (quantity x the contract rate), plus any dated cost records Admin entered (never the whole agreed amount)
 """
@@ -60,12 +60,10 @@ def received_material_keys(db: Session, pids: list[int] | None) -> set[tuple[int
         q = q.where(Report.project_id.in_(pids))
     return {(p, mkey(n, u)) for p, n, u in db.execute(q).all()}
 
-def material_line_charge(kind: str, snapshot, register_rate, has_received: bool) -> tuple[bool, int | None]:
-    """(is this line charged, rate to charge it at). Received lines are always charged. Used lines are charged only
-    when the material was never received on the project. A line with no saved rate falls back to the Materials register price."""
-    if kind == "received":
-        return True, snapshot
-    if has_received:
+def material_line_charge(kind: str, snapshot, register_rate, has_received: bool = False) -> tuple[bool, int | None]:
+    """(is this line charged, rate to charge it at). Only USED lines are charged. Received lines are stock coming in and are not
+    charged. A used line with no saved rate falls back to the Materials register price. has_received is kept so older callers still work."""
+    if kind != "used":
         return False, None
     if snapshot is not None:
         return True, snapshot
@@ -142,7 +140,6 @@ def cost_events(db: Session, pids: list[int] | None, d_from: date | None = None,
         if rate is not None:
             ev.append((d, pid, "equipment", equipment_amount(hours, rate, rate_unit)))
 
-    received_keys = received_material_keys(db, pids)
     for d, pid, kind, name, unit, qty, snap, reg_rate in db.execute(
         select(
             Report.report_date,
@@ -158,7 +155,7 @@ def cost_events(db: Session, pids: list[int] | None, d_from: date | None = None,
         .outerjoin(MaterialRegister, MaterialRegister.id == ReportMaterial.material_register_id)
         .where(*rc)
     ).all():
-        charged, rate = material_line_charge(kind, snap, reg_rate, (pid, mkey(name, unit)) in received_keys)
+        charged, rate = material_line_charge(kind, snap, reg_rate)
         if charged and rate is not None:
             ev.append((d, pid, "materials", round(float(qty) * rate)))
     # Subcontracted work: quantity x contract rate, but never more than the contract
