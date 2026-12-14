@@ -328,6 +328,8 @@ function Form({
   // Diesel received on machines becomes the Mazout line in Materials Received.
   const fuelItem = materialRegister.find(isFuel)
   const fuelLitres = eq.reduce((a, x) => a + (num(x.received) > 0 ? num(x.received) : 0), 0)
+  // Fuel used on machines becomes the Mazout line in Materials Used. This is the line that is charged.
+  const fuelUsedLitres = eq.reduce((a, x) => a + (num(x.used) > 0 ? num(x.used) : 0), 0)
   const stockMaterials = materialRegister.filter(r => !isFuel(r))
 
   const { data: contractItems = [], isLoading: contractLoading, error: contractError } = useQuery({
@@ -442,7 +444,7 @@ function Form({
   )) {
     e.mats = 'Select a registered material and enter a valid quantity.'
   }
-  if (fuelLitres > 0 && !materialsLoading && !materialsError && !fuelItem) {
+  if ((fuelLitres > 0 || fuelUsedLitres > 0) && !materialsLoading && !materialsError && !fuelItem) {
     e.fuel = 'Diesel was received, but Mazout is not in this project\'s Materials register. Add it on the Materials page first.'
   }
   if (subs.some(s =>
@@ -559,12 +561,19 @@ function Form({
             unit: registered?.unit ?? x.unit.trim(),
           }
         }),
-        // Automatic Mazout line, from the machines' fuel received.
+        // Automatic Mazout lines: received from the machines' fuel received, used from their fuel used.
         ...(fuelLitres > 0 && fuelItem ? [{
           kind: 'received' as const,
           materialRegisterId: fuelItem.id,
           name: fuelItem.description,
           quantity: fuelLitres,
+          unit: fuelItem.unit,
+        }] : []),
+        ...(fuelUsedLitres > 0 && fuelItem ? [{
+          kind: 'used' as const,
+          materialRegisterId: fuelItem.id,
+          name: fuelItem.description,
+          quantity: fuelUsedLitres,
           unit: fuelItem.unit,
         }] : []),
       ],
@@ -960,7 +969,7 @@ function Form({
               key={kind}
               title={kind === 'received' ? 'Materials Received' : 'Materials Used'}
               icon={kind === 'received' ? Truck : Package}
-              subtitle={kind === 'received' ? 'Materials delivered to the site' : 'Materials consumed during work'}
+              subtitle={kind === 'received' ? 'Materials delivered to the site (stock in, not charged)' : 'Materials consumed during work (this is what is charged)'}
               add={kind === 'received' ? 'Add received' : 'Add used'}
               onAdd={() => setMats([...mats, {
                 kind, registerId: '', name: '', qty: '', unit: '',
@@ -968,17 +977,17 @@ function Form({
             >
               {materialsLoading && <p className="text-sm text-slate-500">Loading materials register...</p>}
               {materialsError && <p className="text-sm text-red-600">Could not load materials register.</p>}
-              {kind === 'received' && fuelLitres > 0 && (
+              {(kind === 'received' ? fuelLitres : fuelUsedLitres) > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-brand/25 bg-brand/5 p-4">
                   <div>
                     <p className="text-sm font-semibold text-brand">
-                      {fuelItem?.description ?? 'Mazout'}: {trimDec(String(fuelLitres))} {fuelItem?.unit ?? 'L'}
+                      {fuelItem?.description ?? 'Mazout'}: {trimDec(String(kind === 'received' ? fuelLitres : fuelUsedLitres))} {fuelItem?.unit ?? 'L'}
                     </p>
                   </div>
                   <span className="rounded-full bg-white px-3 py-1 text-xs font-medium text-slate-500">Automatic</span>
                 </div>
               )}
-              {mats.filter(x => x.kind === kind).length === 0 && !(kind === 'received' && fuelLitres > 0) && (
+              {mats.filter(x => x.kind === kind).length === 0 && (kind === 'received' ? fuelLitres : fuelUsedLitres) <= 0 && (
                 <p className="text-xs text-slate-400">No materials {kind} added.</p>
               )}
               {mats.map((x, i) => {
@@ -1023,9 +1032,9 @@ function Form({
                       </Field>
                     </div>
                     <Remove onClick={() => drop(mats, setMats, i)} />
-                    {kind === 'used' && x.registerId && mats.some(y => y.kind === 'received' && y.registerId === x.registerId) && (
-                      <p className="w-full text-xs text-slate-500">
-                        This material is also in Materials Received. The cost is counted once, from Received. Used is only for stock tracking, so you can remove this line if you don't need it.
+                    {kind === 'received' && x.registerId && !mats.some(y => y.kind === 'used' && y.registerId === x.registerId) && (
+                      <p className="w-full text-xs text-amber-700">
+                        Not charged yet. The cost is counted when this material is entered under Materials Used.
                       </p>
                     )}
                   </div>
