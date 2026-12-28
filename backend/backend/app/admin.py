@@ -12,7 +12,8 @@ from .auth import admin_only
 from .db import get_db
 from .costing import APPROVED, CATEGORIES, cost_events, period_args, require_approved_report, totals_by_project
 from .security import hash_password, now, password_problems, verify_password
-from .models import AdminSettings, AdminUser, BoqBill, BoqItem, BoqSection, BoqSubsection, BoqVerifiedProgress, CostEntry, Project, ProjectSupervisor, Report, ReportActivity, ReportEquipment, ReportEvent, ReportMaterial, ReportPhoto, ReportWork, ReportWorkVerification, ReportWorker, Site, Supervisor, WorkerCategory, ProjectRate, ProjectLaborCategory, EquipmentRegister, MaterialRegister, ProjectContractItem, ReportSubcontractWork
+from .models import AdminSettings, AdminUser, AuditLog, AuthToken, BoqBill, BoqItem, BoqSection, BoqSubsection, BoqVerifiedProgress, CostEntry, Project, ProjectSupervisor, Report, ReportActivity, ReportEquipment, ReportEvent, ReportMaterial, ReportPhoto, ReportWork, ReportWorkVerification, ReportWorker, Site, Supervisor, WorkerCategory, ProjectRate, ProjectLaborCategory, EquipmentRegister, MaterialRegister, ProjectContractItem, ReportSubcontractWork
+from .email_service import send_invite
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin_only)])
 Status = Literal["Planning", "Active", "On Hold", "Completed"]
@@ -1005,7 +1006,6 @@ class SupervisorIn(BaseModel):
     name: str
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=160)
     phone: str = Field(pattern=r"^\+?\d{9,15}$")
-    password: str | None = Field(default=None, min_length=8, max_length=128)
     @field_validator("name")
     @classmethod
     def clean_name(cls, v: str):
@@ -1081,15 +1081,24 @@ def list_supervisors(search: str = "", pa=Depends(page_args), db: Session = Depe
 
 @router.post("/supervisors", status_code=201)
 def create_supervisor(body: SupervisorIn, db: Session = Depends(get_db)):
-    if not body.password:
-        raise HTTPException(422, "password: a temporary password of at least 8 characters is required.")
+    from .password_reset import create_invite_token
     if email_taken(db, body.email):
         raise HTTPException(409, "A supervisor with this email already exists.")
-    s = Supervisor(name=body.name, email=body.email.strip(), phone=body.phone, active=True, password_hash=hash_password(body.password), must_change_password=True)
+    s = Supervisor(
+        name=body.name, email=body.email.strip(), phone=body.phone,
+        active=True, status="pending", password_hash=None, must_change_password=False,
+    )
     db.add(s); db.flush()
     count = db.scalar(select(func.count()).select_from(Supervisor)) or 0
     s.code = f"SUP-{count:03d}"
+    db.flush()
+    token = create_invite_token(db, s)
+    db.add(AuditLog(supervisor_id=s.id, event="invite_sent"))
     db.commit()
+    try:
+        send_invite(s.name, s.email, token)
+    except Exception:
+        pass  # account created; email failure is non-fatal
     return sup_out(s, sup_stats(db, [s.id])[s.id])
 
 @router.get("/supervisors/{sid}")
@@ -1114,8 +1123,6 @@ def update_supervisor(sid: int, body: SupervisorIn, db: Session = Depends(get_db
     if email_taken(db, body.email, sid):
         raise HTTPException(409, "A supervisor with this email already exists.")
     s.name, s.email, s.phone = body.name, body.email.strip(), body.phone
-    if body.password:  # optional: only changes the password when one is typed
-        s.password_hash = hash_password(body.password)
     db.commit()
     return sup_out(s, sup_stats(db, [sid])[sid])
 
@@ -1147,8 +1154,24 @@ def reset_supervisor_password(sid: int, body: ResetPasswordIn, db: Session = Dep
     if problems:
         raise HTTPException(422, "The password needs: " + "; ".join(problems) + ".")
     s.password_hash = hash_password(body.password)
+    s.token_version += 1
     db.commit()
     return {"detail": f"Password reset for {s.name}."}
+
+@router.post("/supervisors/{sid}/resend-invite")
+def resend_invite(sid: int, db: Session = Depends(get_db)):
+    from .password_reset import create_invite_token
+    s = find_supervisor(db, sid)
+    if s.status != "pending":
+        raise HTTPException(400, "This supervisor has already activated their account.")
+    token = create_invite_token(db, s)
+    db.add(AuditLog(supervisor_id=s.id, event="invite_sent", detail="resent"))
+    db.commit()
+    try:
+        send_invite(s.name, s.email, token)
+    except Exception as e:
+        raise HTTPException(502, f"Account ready but email failed: {e}") from e
+    return {"detail": "Invite email resent."}
 
 # ---------- reports
 @router.get("/reports")

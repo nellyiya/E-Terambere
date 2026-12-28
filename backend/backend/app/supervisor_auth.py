@@ -49,7 +49,10 @@ from sqlalchemy.orm import Session
 from .admin import find_report, log_event
 from .db import get_db
 from .models import (
+    BoqItem,
+    CostEntry,
     Project,
+    ProjectContractItem,
     ProjectSupervisor,
     Report,
     ReportActivity,
@@ -57,6 +60,8 @@ from .models import (
     ReportEvent,
     ReportMaterial,
     ReportPhoto,
+    ReportSubcontractWork,
+    ReportWork,
     ReportWorker,
     Site,
     Supervisor,
@@ -121,6 +126,7 @@ def _verify_any(stored: str | None, pw: str) -> bool:
 def _create_supervisor_token(
     supervisor_id: int,
     email: str,
+    token_version: int,
 ) -> tuple[str, int]:
     minutes = token_minutes()
     now = datetime.now(timezone.utc)
@@ -129,6 +135,7 @@ def _create_supervisor_token(
         {
             "sub": str(supervisor_id),
             "email": email,
+            "tv": token_version,
             "iss": SUPERVISOR_ISSUER,
             "iat": now,
             "exp": now + timedelta(minutes=minutes),
@@ -181,6 +188,15 @@ def get_authenticated_supervisor(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    # Reject tokens issued before the last password change.
+    tv = claims.get("tv")
+    if tv is not None and tv != sup.token_version:
+        raise HTTPException(
+            401,
+            "Your session has ended. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     if not sup.active:
         raise HTTPException(
             403,
@@ -210,7 +226,7 @@ def get_current_supervisor(
 
 
 def _token_out(sup: Supervisor) -> dict:
-    token, expires_in = _create_supervisor_token(sup.id, sup.email)
+    token, expires_in = _create_supervisor_token(sup.id, sup.email, sup.token_version)
 
     return {
         "access_token": token,
@@ -317,6 +333,16 @@ class LabourLineIn(BaseModel):
     )
 
 
+class BoqWorkLineIn(BaseModel):
+    boq_item_id: int
+    quantity: float = Field(gt=0, le=10**9)
+
+
+class SubcontractWorkLineIn(BaseModel):
+    contract_item_id: int
+    quantity: float = Field(gt=0, le=10**9)
+
+
 class PhotoRef(BaseModel):
     url: str = Field(max_length=500)
     caption: str | None = Field(default=None, max_length=200)
@@ -346,6 +372,8 @@ class SupervisorReportIn(BaseModel):
         validation_alias=AliasChoices("workers", "labour"),
     )
 
+    work: list["BoqWorkLineIn"] = []
+    subcontract_work: list["SubcontractWorkLineIn"] = []
     photos: list[PhotoRef] | None = None
 
     @field_validator("start_time", "end_time")
@@ -517,6 +545,57 @@ def _report_detail(
         ).all()
     ]
 
+    work = [
+        {
+            "boq_item_id": rw.boq_item_id,
+            "item_no": str(item.item_no),
+            "description": item.description,
+            "unit": item.unit,
+            "rate": float(item.rate),
+            "quantity": float(rw.quantity),
+        }
+        for rw, item in db.execute(
+            select(ReportWork, BoqItem)
+            .join(BoqItem, BoqItem.id == ReportWork.boq_item_id)
+            .where(ReportWork.report_id == r.id)
+            .order_by(BoqItem.item_no)
+        ).all()
+    ]
+
+    subcontract_work = [
+        {
+            "contract_item_id": rsw.contract_item_id,
+            "item_no": str(ci.item_no),
+            "description": ci.description,
+            "unit": ci.unit,
+            "rate": float(ci.rate),
+            "quantity": float(rsw.quantity),
+            "contracted_quantity": float(ci.quantity),
+        }
+        for rsw, ci in db.execute(
+            select(ReportSubcontractWork, ProjectContractItem)
+            .join(ProjectContractItem, ProjectContractItem.id == ReportSubcontractWork.contract_item_id)
+            .where(ReportSubcontractWork.report_id == r.id)
+            .order_by(ProjectContractItem.item_no)
+        ).all()
+    ]
+
+    costs = [
+        {
+            "category": c.category,
+            "description": c.description,
+            "unit": c.unit,
+            "quantity": float(c.quantity) if c.quantity is not None else None,
+            "rate": float(c.rate) if c.rate is not None else None,
+            "amount": round(float(c.amount), 2),
+        }
+        for c in db.scalars(
+            select(CostEntry)
+            .where(CostEntry.report_id == r.id)
+            .order_by(CostEntry.id)
+        ).all()
+    ]
+
     return {
         "id": r.code,
         "project_id": p.code if p else "",
@@ -566,6 +645,9 @@ def _report_detail(
             for e in events
         ],
         "photos": photos,
+        "work": work,
+        "subcontract_work": subcontract_work,
+        "costs": costs,
     }
 
 
@@ -592,10 +674,10 @@ def supervisor_login(
     if not ok or not sup:
         raise HTTPException(401, "Incorrect email or password.")
 
-    if not sup.active:
+    if not sup.active or sup.status == "pending":
         raise HTTPException(
             403,
-            "Your account has been deactivated. Contact your administrator.",
+            "Your account is not yet activated. Check your email for the invite link.",
         )
 
     if not sup.password_hash:
@@ -652,6 +734,7 @@ def supervisor_change_password(
 
     sup.password_hash = hash_password(body.new_password)
     sup.must_change_password = False
+    sup.token_version += 1  # invalidate all other sessions
 
     db.commit()
 
@@ -731,6 +814,55 @@ def supervisor_wage_categories(
             "rate": category.daily_wage,
         }
         for category in categories
+    ]
+
+
+@router.get("/projects/{project_code}/boq-items")
+def supervisor_boq_items(
+    project_code: str,
+    sup: Supervisor = Depends(get_current_supervisor),
+    db: Session = Depends(get_db),
+):
+    p = _get_assigned_project(db, sup, project_code)
+    rows = db.scalars(
+        select(BoqItem)
+        .where(BoqItem.project_id == p.id)
+        .order_by(BoqItem.item_no)
+    ).all()
+    return [
+        {
+            "id": row.id,
+            "item_no": str(row.item_no),
+            "description": row.description,
+            "unit": row.unit,
+            "rate": float(row.rate),
+        }
+        for row in rows
+    ]
+
+
+@router.get("/projects/{project_code}/contract-items")
+def supervisor_contract_items(
+    project_code: str,
+    sup: Supervisor = Depends(get_current_supervisor),
+    db: Session = Depends(get_db),
+):
+    p = _get_assigned_project(db, sup, project_code)
+    rows = db.scalars(
+        select(ProjectContractItem)
+        .where(ProjectContractItem.project_id == p.id)
+        .order_by(ProjectContractItem.item_no)
+    ).all()
+    return [
+        {
+            "id": row.id,
+            "item_no": str(row.item_no),
+            "description": row.description,
+            "unit": row.unit,
+            "rate": float(row.rate),
+            "contracted_quantity": float(row.quantity),
+        }
+        for row in rows
     ]
 
 
@@ -1083,6 +1215,32 @@ def save_supervisor_report_lines(
                     ),
                 )
             )
+
+    # BOQ work lines
+    if body.work:
+        db.execute(delete(ReportWork).where(ReportWork.report_id == rep.id))
+        for w in body.work:
+            item = db.get(BoqItem, w.boq_item_id)
+            if not item or item.project_id != rep.project_id:
+                raise HTTPException(400, "A BOQ item does not belong to this project.")
+            db.add(ReportWork(
+                report_id=rep.id,
+                boq_item_id=w.boq_item_id,
+                quantity=w.quantity,
+            ))
+
+    # Subcontract work lines
+    if body.subcontract_work:
+        db.execute(delete(ReportSubcontractWork).where(ReportSubcontractWork.report_id == rep.id))
+        for s in body.subcontract_work:
+            item = db.get(ProjectContractItem, s.contract_item_id)
+            if not item or item.project_id != rep.project_id:
+                raise HTTPException(400, "A contract item does not belong to this project.")
+            db.add(ReportSubcontractWork(
+                report_id=rep.id,
+                contract_item_id=s.contract_item_id,
+                quantity=s.quantity,
+            ))
 
     # Preserve the existing worker wage snapshot logic.
     if body.workers:

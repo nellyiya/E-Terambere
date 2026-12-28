@@ -14,6 +14,7 @@ from .auth import router as auth_router
 from .management import router as management_router
 from .supervisor_auth import photo_router
 from .supervisor_auth import router as supervisor_router
+from .password_reset import router as password_reset_router
 from .security import jwt_secret
 
 
@@ -39,6 +40,8 @@ NEW_COLUMNS = {
     "supervisors": [
         ("password_hash", "VARCHAR(300)"),
         ("must_change_password", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ("status", "VARCHAR(20) NOT NULL DEFAULT 'active'"),
+        ("token_version", "INTEGER NOT NULL DEFAULT 0"),
     ],
     "report_workers": [
         (
@@ -624,6 +627,7 @@ app.include_router(supervisor_router)
 app.include_router(router)
 app.include_router(management_router)
 app.include_router(auth_router)
+app.include_router(password_reset_router)
 app.include_router(photo_router)
 
 

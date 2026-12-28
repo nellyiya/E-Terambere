@@ -29,8 +29,10 @@ class Supervisor(Base):
     email: Mapped[str] = mapped_column(String(160), unique=True)
     phone: Mapped[str] = mapped_column(String(30))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    status: Mapped[str] = mapped_column(String(20), default="active")  # pending | active | disabled
     password_hash: Mapped[str | None] = mapped_column(String(300), nullable=True)
     must_change_password: Mapped[bool] = mapped_column(default=False, nullable=False)
+    token_version: Mapped[int] = mapped_column(default=0)
 
 
 class ProjectSupervisor(Base):
@@ -412,6 +414,35 @@ class LoginAttempt(Base):
     email: Mapped[str] = mapped_column(String(254), primary_key=True)
     failures: Mapped[int] = mapped_column(default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class AuthToken(Base):
+    """Hashed single-use tokens for invite and password-reset links."""
+    __tablename__ = "auth_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    supervisor_id: Mapped[int] = mapped_column(
+        ForeignKey("supervisors.id", ondelete="CASCADE"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    type: Mapped[str] = mapped_column(String(20))  # invite | reset
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class AuditLog(Base):
+    """Auth-related events for supervisors."""
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    supervisor_id: Mapped[int | None] = mapped_column(
+        ForeignKey("supervisors.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    event: Mapped[str] = mapped_column(String(40))  # invite_sent | password_set | password_reset | login | password_changed
+    ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    detail: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
 class ReportEvent(Base):
