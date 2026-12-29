@@ -697,7 +697,13 @@ class InvoiceLine(Base):
     invoice_id: Mapped[int] = mapped_column(
         ForeignKey("invoices.id", ondelete="CASCADE"), index=True
     )
-    description: Mapped[str] = mapped_column(String(300), nullable=False)
+    # Set when the line bills a BOQ item. The other fields are a copy taken when billed.
+    boq_item_id: Mapped[int | None] = mapped_column(
+        ForeignKey("boq_items.id", ondelete="SET NULL"), nullable=True
+    )
+    item_no: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    boq_quantity: Mapped[Decimal | None] = mapped_column(Numeric(), nullable=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
     unit: Mapped[str] = mapped_column(String(20), nullable=False)
     quantity: Mapped[Decimal] = mapped_column(Numeric(38, 10), nullable=False)
     rate: Mapped[Decimal] = mapped_column(Numeric(38, 10), nullable=False)

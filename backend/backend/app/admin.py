@@ -1,4 +1,5 @@
 ﻿import re
+import re
 import uuid
 from collections import defaultdict
 from datetime import date, timedelta
@@ -818,6 +819,9 @@ def update_boq(bid: int, body: BoqIn, db: Session = Depends(get_db)):
 @router.delete("/boq-items/{bid}", status_code=204)
 def delete_boq(bid: int, db: Session = Depends(get_db)):
     item = find_boq(db, bid)
+
+    if db.scalar(select(InvoiceLine.id).where(InvoiceLine.boq_item_id == bid).limit(1)):
+        raise HTTPException(409, "This item is on an invoice, so it cannot be deleted.")
 
     count = db.scalar(
         select(func.count())
@@ -2317,10 +2321,20 @@ InvoiceStatus = Literal["Draft", "Submitted", "Paid"]
 
 
 class InvoiceLineIn(BaseModel):
-    description: str = Field(min_length=2, max_length=300)
-    unit: str = Field(min_length=1, max_length=20)
-    quantity: Decimal = Field(gt=0, le=10**9)
-    rate: Decimal = Field(gt=0, le=10**10)
+    # With boq_item_id, the description, unit and rate are copied from the BOQ.
+    boq_item_id: int | None = None
+    description: str = Field(default="", max_length=10000)
+    unit: str = Field(default="", max_length=20)
+    quantity: Decimal = Field(ge=-(10**9), le=10**9)  # negative corrects an earlier invoice
+    rate: Decimal = Field(default=Decimal("0"), ge=0, le=10**10)
+
+    @model_validator(mode="after")
+    def check(self):
+        if self.quantity == 0:
+            raise ValueError("Present quantity cannot be zero.")
+        if self.boq_item_id is None and (len(self.description.strip()) < 2 or not self.unit.strip() or self.rate <= 0):
+            raise ValueError("A line outside the BOQ needs a description, unit and rate.")
+        return self
 
 
 class InvoiceIn(BaseModel):
@@ -2328,7 +2342,7 @@ class InvoiceIn(BaseModel):
     invoice_date: date
     status: InvoiceStatus = "Draft"
     notes: str | None = Field(default=None, max_length=2000)
-    lines: list[InvoiceLineIn] = []
+    lines: list[InvoiceLineIn] = Field(min_length=1)
 
     @field_validator("invoice_no")
     @classmethod
@@ -2339,28 +2353,82 @@ class InvoiceIn(BaseModel):
         return v
 
 
-def invoice_line_out(line: InvoiceLine) -> dict:
+def project_invoices(db: Session, pid: int) -> list[Invoice]:
+    """Oldest first: each invoice's cumulative is the next one's previous."""
+    return list(db.scalars(
+        select(Invoice).where(Invoice.project_id == pid).order_by(Invoice.invoice_date, Invoice.id)
+    ).all())
+
+
+def add_to_totals(totals: dict, inv: Invoice) -> None:
+    if inv.status == "Draft":
+        return
+    for line in inv.lines:
+        if line.boq_item_id is None:
+            continue
+        t = totals.setdefault(line.boq_item_id, {"qty": Decimal("0"), "amount": Decimal("0"), "line": line})
+        t["qty"] += line.quantity
+        t["amount"] += line.amount
+        t["line"] = line
+
+
+def row_out(line, present_qty, present_amount, prev_qty, prev_amount) -> dict:
     return dict(
-        id=line.id,
+        boq_item_id=line.boq_item_id,
+        item_no=line.item_no,
         description=line.description,
         unit=line.unit,
-        quantity=plain(line.quantity),
+        boq_quantity=None if line.boq_quantity is None else plain(line.boq_quantity),
         rate=plain(line.rate),
-        amount=plain(line.amount),
+        quantity=plain(present_qty),
+        amount=plain(present_amount),
+        previous_quantity=plain(prev_qty),
+        previous_amount=plain(prev_amount),
+        cumulative_quantity=plain(prev_qty + present_qty),
+        cumulative_amount=plain(prev_amount + present_amount),
     )
 
 
-def invoice_out(inv: Invoice) -> dict:
-    total = sum(line.amount for line in inv.lines)
+def invoice_out(inv: Invoice, before: dict, latest: bool) -> dict:
+    zero = Decimal("0")
+    rows, billed = [], set()
+    for line in inv.lines:
+        prev = before.get(line.boq_item_id) if line.boq_item_id is not None else None
+        rows.append(row_out(line, line.quantity, line.amount,
+                            prev["qty"] if prev else zero, prev["amount"] if prev else zero))
+        billed.add(line.boq_item_id)
+    # Items billed earlier but not this time still show their cumulative.
+    for item_id, t in before.items():
+        if item_id not in billed:
+            rows.append(row_out(t["line"], zero, zero, t["qty"], t["amount"]))
+    rows.sort(key=lambda r: natural_key(r["item_no"] or "~"))
     return dict(
         id=inv.id,
         invoice_no=inv.invoice_no,
         invoice_date=inv.invoice_date,
         status=inv.status,
         notes=inv.notes,
-        total=plain(total),
-        lines=[invoice_line_out(l) for l in inv.lines],
+        latest=latest,
+        total=plain(sum((l.amount for l in inv.lines), zero)),
+        previous_total=plain(sum((t["amount"] for t in before.values()), zero)),
+        lines=rows,
     )
+
+
+def natural_key(text: str):
+    return [(0, int(x), "") if x.isdigit() else (1, 0, x.lower()) for x in re.split(r"(\d+)", text) if x]
+
+
+def invoices_out(db: Session, pid: int) -> list[dict]:
+    invs, totals, out = project_invoices(db, pid), {}, []
+    for i, inv in enumerate(invs):
+        out.append(invoice_out(inv, totals, i == len(invs) - 1))
+        add_to_totals(totals, inv)
+    return out[::-1]
+
+
+def one_invoice_out(db: Session, inv: Invoice) -> dict:
+    return next(o for o in invoices_out(db, inv.project_id) if o["id"] == inv.id)
 
 
 def find_invoice(db: Session, inv_id: int) -> Invoice:
@@ -2370,18 +2438,91 @@ def find_invoice(db: Session, inv_id: int) -> Invoice:
     return inv
 
 
+def save_lines(db: Session, inv: Invoice, lines: list[InvoiceLineIn], earlier: list[Invoice]) -> None:
+    before: dict = {}
+    for other in earlier:
+        add_to_totals(before, other)
+    # An item already on this invoice keeps the rate it was first billed at.
+    kept = {l.boq_item_id: l for l in inv.lines if l.boq_item_id is not None}
+    new_lines, seen = [], set()
+    for line in lines:
+        if line.boq_item_id is None:
+            new_lines.append(InvoiceLine(
+                description=line.description.strip(), unit=line.unit.strip(),
+                quantity=line.quantity, rate=line.rate, amount=line.quantity * line.rate))
+            continue
+        if line.boq_item_id in seen:
+            raise HTTPException(422, "A BOQ item appears twice on this invoice.")
+        seen.add(line.boq_item_id)
+        source = kept.get(line.boq_item_id)
+        if source is None:
+            source = db.get(BoqItem, line.boq_item_id)
+            if not source or source.project_id != inv.project_id:
+                raise HTTPException(422, "BOQ item not found in this project.")
+            boq_quantity = source.quantity
+        else:
+            boq_quantity = source.boq_quantity
+        rate = Decimal(str(source.rate))
+        prev = before.get(line.boq_item_id)
+        if (prev["qty"] if prev else 0) + line.quantity < 0:
+            raise HTTPException(422, f"Item {source.item_no}: cumulative quantity cannot be below zero.")
+        new_lines.append(InvoiceLine(
+            boq_item_id=line.boq_item_id, item_no=source.item_no, boq_quantity=boq_quantity,
+            description=source.description, unit=source.unit,
+            quantity=line.quantity, rate=rate, amount=line.quantity * rate))
+    inv.lines = new_lines
+
+
+def check_date(body: InvoiceIn, earlier: list[Invoice]) -> None:
+    if earlier and body.invoice_date < earlier[-1].invoice_date:
+        raise HTTPException(422, f"The date cannot be before invoice {earlier[-1].invoice_no}.")
+
+
 @router.get("/projects/{code}/invoices")
 def list_invoices(code: str, db: Session = Depends(get_db)):
+    return invoices_out(db, find_project(db, code).id)
+
+
+@router.get("/projects/{code}/invoice-items")
+def invoice_items(code: str, invoice_id: int | None = None, db: Session = Depends(get_db)):
+    """The project's BOQ with what was already billed before this invoice."""
     p = find_project(db, code)
-    invs = db.scalars(
-        select(Invoice).where(Invoice.project_id == p.id).order_by(Invoice.invoice_date.desc(), Invoice.id.desc())
-    ).all()
-    return [invoice_out(inv) for inv in invs]
+    before: dict = {}
+    for inv in project_invoices(db, p.id):
+        if inv.id == invoice_id:
+            break
+        add_to_totals(before, inv)
+    sections = {s.id: s for s in db.scalars(select(BoqSection).where(BoqSection.project_id == p.id)).all()}
+    result = []
+    for item in db.scalars(select(BoqItem).where(BoqItem.project_id == p.id)).all():
+        section = sections.get(item.section_id)
+        sub = db.get(BoqSubsection, item.subsection_id) if item.subsection_id else None
+        prev = before.get(item.id)
+        order = (section.sort_order if section else 10**9, item.section_id or 0,
+                 sub.sort_order if sub else -1, item.subsection_id or 0, natural_key(item.item_no))
+        result.append((order, dict(
+            boq_item_id=item.id,
+            item_no=item.item_no,
+            description=item.description,
+            unit=item.unit,
+            group=" / ".join(x.name for x in (section, sub) if x) or "Other items",
+            boq_quantity=None if item.quantity is None else plain(item.quantity),
+            rate=plain(item.rate),
+            previous_quantity=plain(prev["qty"] if prev else 0),
+            previous_amount=plain(prev["amount"] if prev else 0),
+            verified_quantity=plain(boq_verified_total(db, item.id)),
+        )))
+    return [row for _, row in sorted(result, key=lambda x: x[0])]
 
 
 @router.post("/projects/{code}/invoices", status_code=201)
 def create_invoice(code: str, body: InvoiceIn, db: Session = Depends(get_db)):
     p = find_project(db, code)
+    earlier = project_invoices(db, p.id)
+    draft = next((i for i in earlier if i.status == "Draft"), None)
+    if draft:
+        raise HTTPException(409, f"Submit or delete draft invoice {draft.invoice_no} first.")
+    check_date(body, earlier)
     inv = Invoice(
         project_id=p.id,
         invoice_no=body.invoice_no,
@@ -2389,47 +2530,46 @@ def create_invoice(code: str, body: InvoiceIn, db: Session = Depends(get_db)):
         status=body.status,
         notes=(body.notes or "").strip() or None,
     )
+    save_lines(db, inv, body.lines, earlier)
     db.add(inv)
-    db.flush()
-    for line in body.lines:
-        db.add(InvoiceLine(
-            invoice_id=inv.id,
-            description=line.description.strip(),
-            unit=line.unit.strip(),
-            quantity=line.quantity,
-            rate=line.rate,
-            amount=line.quantity * line.rate,
-        ))
     db.commit()
     db.refresh(inv)
-    return invoice_out(inv)
+    return one_invoice_out(db, inv)
 
 
 @router.put("/invoices/{inv_id}")
 def update_invoice(inv_id: int, body: InvoiceIn, db: Session = Depends(get_db)):
     inv = find_invoice(db, inv_id)
+    invs = project_invoices(db, inv.project_id)
+    if invs[-1].id != inv.id:
+        raise HTTPException(409, "Only the latest invoice can be edited. Correct this one in your next invoice.")
+    check_date(body, invs[:-1])
     inv.invoice_no = body.invoice_no
     inv.invoice_date = body.invoice_date
     inv.status = body.status
     inv.notes = (body.notes or "").strip() or None
-    db.execute(delete(InvoiceLine).where(InvoiceLine.invoice_id == inv.id))
-    for line in body.lines:
-        db.add(InvoiceLine(
-            invoice_id=inv.id,
-            description=line.description.strip(),
-            unit=line.unit.strip(),
-            quantity=line.quantity,
-            rate=line.rate,
-            amount=line.quantity * line.rate,
-        ))
+    save_lines(db, inv, body.lines, invs[:-1])
     db.commit()
     db.refresh(inv)
-    return invoice_out(inv)
+    return one_invoice_out(db, inv)
+
+
+@router.post("/invoices/{inv_id}/paid")
+def mark_invoice_paid(inv_id: int, db: Session = Depends(get_db)):
+    inv = find_invoice(db, inv_id)
+    if inv.status != "Submitted":
+        raise HTTPException(409, "Only a submitted invoice can be marked as paid.")
+    inv.status = "Paid"
+    db.commit()
+    return one_invoice_out(db, inv)
 
 
 @router.delete("/invoices/{inv_id}", status_code=204)
 def delete_invoice(inv_id: int, db: Session = Depends(get_db)):
-    db.delete(find_invoice(db, inv_id))
+    inv = find_invoice(db, inv_id)
+    if project_invoices(db, inv.project_id)[-1].id != inv.id:
+        raise HTTPException(409, "Only the latest invoice can be deleted.")
+    db.delete(inv)
     db.commit()
 
 

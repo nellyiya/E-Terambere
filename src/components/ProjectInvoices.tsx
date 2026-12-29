@@ -1,23 +1,26 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, X, Trash2, ChevronDown, ChevronUp } from 'lucide-react'
 import { errMsg } from '../lib/api'
 import { formatDecimal } from '../lib/decimal'
 import { dmy } from '../lib/period'
 import { rwf } from '../services/costs'
+import { mgmtKeys } from '../services/managementApi'
 import {
   listInvoices,
+  listBillingItems,
   createInvoice,
   updateInvoice,
+  markInvoicePaid,
   deleteInvoice,
-  mgmtKeys,
   type Invoice,
-  type InvoiceInput,
+  type InvoiceRow,
   type InvoiceStatus,
-  type InvoiceLineInput,
-} from '../services/managementApi'
+} from '../services/invoiceApi'
 
 const cls = 'mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm'
+const cell = 'border border-slate-200 px-2 py-1.5'
+const num = `${cell} whitespace-nowrap text-right tnum`
 
 const statusColor: Record<InvoiceStatus, string> = {
   Draft: 'bg-slate-100 text-slate-600',
@@ -25,13 +28,70 @@ const statusColor: Record<InvoiceStatus, string> = {
   Paid: 'bg-emerald-100 text-emerald-700',
 }
 
-const emptyLine = (): InvoiceLineInput => ({ description: '', unit: '', quantity: '', rate: '' })
+const n = (v: string | null | undefined) => Number(v) || 0
+const fmt = (v: number) => formatDecimal(String(Number(v.toFixed(4))))
 
-function calcAmount(q: string, r: string): string {
-  const qn = parseFloat(q), rn = parseFloat(r)
-  if (isNaN(qn) || isNaN(rn)) return ''
-  return formatDecimal(String(qn * rn))
+function SheetHead() {
+  const th = `${cell} font-medium`
+  return (
+    <thead className="bg-slate-50 text-xs text-slate-500">
+      <tr>
+        {['Item', 'Description', 'Unit', 'BOQ Qty', 'Rate', 'BOQ Amount'].map(h => <th key={h} rowSpan={2} className={th}>{h}</th>)}
+        <th colSpan={3} className={th}>Quantity executed</th>
+        <th colSpan={3} className={th}>Amount executed (RWF)</th>
+      </tr>
+      <tr>
+        {['q', 'a'].flatMap(g => ['Previous', 'Present', 'Cumulative'].map(h => <th key={g + h} className={th}>{h}</th>))}
+      </tr>
+    </thead>
+  )
 }
+
+function Totals({ previous, present }: { previous: number; present: number }) {
+  return (
+    <tfoot>
+      <tr className="bg-slate-50 font-semibold">
+        <td colSpan={9} className={`${cell} text-right`}>Total (RWF)</td>
+        <td className={num}>{fmt(previous)}</td>
+        <td className={num}>{fmt(present)}</td>
+        <td className={num}>{fmt(previous + present)}</td>
+      </tr>
+    </tfoot>
+  )
+}
+
+interface SheetValues {
+  item_no: string | null
+  description: string
+  unit: string
+  boq_quantity: string | null
+  rate: string
+  previous_quantity: string
+  previous_amount: string
+}
+
+function SheetRow({ row, quantity, amount, input }: { row: SheetValues; quantity: number; amount: number; input?: React.ReactNode }) {
+  const cumulative = n(row.previous_quantity) + quantity
+  const over = row.boq_quantity !== null && cumulative > n(row.boq_quantity)
+  return (
+    <tr>
+      <td className={cell}>{row.item_no ?? '–'}</td>
+      <td className={`${cell} min-w-56`}>{row.description}</td>
+      <td className={cell}>{row.unit}</td>
+      <td className={num}>{row.boq_quantity === null ? '–' : fmt(n(row.boq_quantity))}</td>
+      <td className={num}>{fmt(n(row.rate))}</td>
+      <td className={num}>{row.boq_quantity === null ? '–' : fmt(n(row.boq_quantity) * n(row.rate))}</td>
+      <td className={num}>{fmt(n(row.previous_quantity))}</td>
+      <td className={num}>{input ?? fmt(quantity)}</td>
+      <td className={`${num} ${over ? 'font-semibold text-red-700' : ''}`} title={over ? 'Above the BOQ quantity' : undefined}>{fmt(cumulative)}</td>
+      <td className={num}>{fmt(n(row.previous_amount))}</td>
+      <td className={num}>{fmt(amount)}</td>
+      <td className={num}>{fmt(n(row.previous_amount) + amount)}</td>
+    </tr>
+  )
+}
+
+interface Extra { description: string; unit: string; quantity: string; rate: string }
 
 function InvoiceDialog({
   code,
@@ -47,51 +107,70 @@ function InvoiceDialog({
   const [invoiceDate, setInvoiceDate] = useState(invoice?.invoice_date ?? new Date().toLocaleDateString('en-CA'))
   const [status, setStatus] = useState<InvoiceStatus>(invoice?.status ?? 'Draft')
   const [notes, setNotes] = useState(invoice?.notes ?? '')
-  const [lines, setLines] = useState<InvoiceLineInput[]>(
-    invoice?.lines.length
-      ? invoice.lines.map(l => ({ description: l.description, unit: l.unit, quantity: l.quantity, rate: l.rate }))
-      : [emptyLine()]
+  const billed: InvoiceRow[] = invoice?.lines.filter(l => n(l.quantity) !== 0) ?? []
+  const [present, setPresent] = useState<Record<number, string>>(
+    () => Object.fromEntries(billed.flatMap(l => l.boq_item_id === null ? [] : [[l.boq_item_id, l.quantity]]))
   )
+  const [extras, setExtras] = useState<Extra[]>(
+    () => billed.filter(l => l.boq_item_id === null).map(l => ({ description: l.description, unit: l.unit, quantity: l.quantity, rate: l.rate }))
+  )
+  const [search, setSearch] = useState('')
   const [touched, setTouched] = useState(false)
 
-  const setLine = (i: number, key: keyof InvoiceLineInput, val: string) =>
-    setLines(prev => prev.map((l, idx) => idx === i ? { ...l, [key]: val } : l))
+  const items = useQuery({ queryKey: ['invoice-items', code, invoice?.id ?? 'new'], queryFn: () => listBillingItems(code, invoice?.id), staleTime: 0 })
+  // A line already on the invoice keeps the rate and BOQ quantity it was billed with.
+  const rows = (items.data ?? []).map(item => {
+    const saved = billed.find(l => l.boq_item_id === item.boq_item_id)
+    return saved ? { ...item, rate: saved.rate, boq_quantity: saved.boq_quantity } : item
+  })
+  const term = search.trim().toLowerCase()
+  const shown = rows.filter(r => !term || `${r.item_no} ${r.description} ${r.group}`.toLowerCase().includes(term))
 
-  const addLine = () => setLines(prev => [...prev, emptyLine()])
-  const removeLine = (i: number) => setLines(prev => prev.filter((_, idx) => idx !== i))
+  const extraDone = (l: Extra) => l.description.trim().length > 1 && l.unit.trim() && n(l.quantity) !== 0 && n(l.rate) > 0
+  const extraBlank = (l: Extra) => !l.description.trim() && !l.unit.trim() && !l.quantity && !l.rate
+  const lines = [
+    ...rows.filter(r => n(present[r.boq_item_id]) !== 0)
+      .map(r => ({ boq_item_id: r.boq_item_id, description: '', unit: '', quantity: present[r.boq_item_id], rate: '0' })),
+    ...extras.filter(extraDone).map(l => ({ boq_item_id: null, ...l })),
+  ]
+  const unfinished = extras.some(l => !extraDone(l) && !extraBlank(l))
+  const canSave = invoiceNo.trim() && invoiceDate && lines.length > 0 && !unfinished && items.isSuccess
 
-  const validLines = lines.filter(l => l.description.trim() && l.unit.trim() && parseFloat(l.quantity) > 0 && parseFloat(l.rate) > 0)
-  const canSave = invoiceNo.trim() && invoiceDate && validLines.length > 0
+  const previousTotal = rows.reduce((s, r) => s + n(r.previous_amount), 0)
+  const presentTotal = rows.reduce((s, r) => s + n(present[r.boq_item_id]) * n(r.rate), 0)
+    + extras.reduce((s, l) => s + n(l.quantity) * n(l.rate), 0)
+
+  const setExtra = (i: number, key: keyof Extra, val: string) =>
+    setExtras(prev => prev.map((l, idx) => idx === i ? { ...l, [key]: val } : l))
+
+  const fillVerified = () => setPresent(prev => {
+    const next = { ...prev }
+    rows.forEach(r => {
+      const due = n(r.verified_quantity) - n(r.previous_quantity)
+      if (!next[r.boq_item_id] && due > 0) next[r.boq_item_id] = String(Number(due.toFixed(10)))
+    })
+    return next
+  })
 
   const m = useMutation({
     mutationFn: () => {
-      const body: InvoiceInput = {
-        invoice_no: invoiceNo.trim(),
-        invoice_date: invoiceDate,
-        status,
-        notes: notes.trim(),
-        lines: validLines,
-      }
+      const body = { invoice_no: invoiceNo.trim(), invoice_date: invoiceDate, status, notes: notes.trim(), lines }
       return invoice ? updateInvoice(invoice.id, body) : createInvoice(code, body)
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['invoices', code] })
+      qc.invalidateQueries({ queryKey: ['invoice-items', code] })
       mgmtKeys.forEach(k => qc.invalidateQueries({ queryKey: [k] }))
       onClose()
     },
   })
-
-  const total = lines.reduce((sum, l) => {
-    const a = parseFloat(l.quantity) * parseFloat(l.rate)
-    return sum + (isNaN(a) ? 0 : a)
-  }, 0)
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4 overflow-y-auto" role="dialog" aria-modal="true">
       <form
         noValidate
         onSubmit={e => { e.preventDefault(); setTouched(true); if (canSave) m.mutate() }}
-        className="w-full max-w-3xl space-y-5 rounded-2xl bg-white p-6 shadow-xl my-4"
+        className="w-full min-w-0 max-w-[96vw] space-y-5 rounded-2xl bg-white p-6 shadow-xl my-4"
       >
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">{invoice ? 'Edit invoice' : 'New invoice'}</h2>
@@ -136,85 +215,69 @@ function InvoiceDialog({
           <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={2} className={cls} />
         </label>
 
-        {/* Line items */}
+        {/* BOQ items */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <p className="text-sm font-medium">Line items</p>
-            <button type="button" onClick={addLine} className="flex items-center gap-1 text-xs text-brand hover:underline">
-              <Plus size={13} /> Add line
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <input value={search} onChange={e => setSearch(e.target.value)} onKeyDown={e => e.key === 'Enter' && e.preventDefault()} placeholder="Search BOQ items…" className="w-full max-w-xs rounded-lg border border-slate-200 px-3 py-1.5 text-sm" />
+            <div className="flex gap-4 text-xs text-brand">
+              <button type="button" onClick={fillVerified} className="hover:underline">Fill from verified work</button>
+              <button type="button" onClick={() => setExtras(p => [...p, { description: '', unit: '', quantity: '', rate: '' }])} className="flex items-center gap-1 hover:underline">
+                <Plus size={13} /> Add line outside BOQ
+              </button>
+            </div>
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-slate-200">
-            <table className="w-full min-w-[640px] text-sm">
-              <thead className="bg-slate-50 text-xs text-slate-500">
-                <tr>
-                  {['Description', 'Unit', 'Quantity', 'Rate (RWF)', 'Amount (RWF)', ''].map(h => (
-                    <th key={h} className="px-3 py-2 text-left font-medium">{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {lines.map((line, i) => (
-                  <tr key={i} className="border-t border-slate-100">
-                    <td className="px-2 py-1.5">
-                      <input
-                        value={line.description}
-                        onChange={e => setLine(i, 'description', e.target.value)}
-                        placeholder="Description"
-                        className="w-full rounded border border-slate-200 px-2 py-1 text-sm"
-                      />
-                    </td>
-                    <td className="px-2 py-1.5">
-                      <input
-                        value={line.unit}
-                        onChange={e => setLine(i, 'unit', e.target.value)}
-                        placeholder="m3"
-                        className="w-20 rounded border border-slate-200 px-2 py-1 text-sm"
-                      />
-                    </td>
-                    <td className="px-2 py-1.5">
-                      <input
-                        type="number" min="0" step="any"
-                        value={line.quantity}
-                        onChange={e => setLine(i, 'quantity', e.target.value)}
-                        className="w-24 rounded border border-slate-200 px-2 py-1 text-sm"
-                      />
-                    </td>
-                    <td className="px-2 py-1.5">
-                      <input
-                        type="number" min="0" step="any"
-                        value={line.rate}
-                        onChange={e => setLine(i, 'rate', e.target.value)}
-                        className="w-28 rounded border border-slate-200 px-2 py-1 text-sm"
-                      />
-                    </td>
-                    <td className="px-3 py-1.5 text-right font-medium tnum text-slate-700">
-                      {calcAmount(line.quantity, line.rate) || '—'}
-                    </td>
-                    <td className="px-2 py-1.5">
-                      {lines.length > 1 && (
-                        <button type="button" onClick={() => removeLine(i)} className="text-red-500 hover:text-red-700">
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr className="border-t-2 border-slate-200 bg-slate-50">
-                  <td colSpan={4} className="px-3 py-2 text-right text-sm font-semibold">Total</td>
-                  <td className="px-3 py-2 text-right font-semibold tnum">{formatDecimal(String(total))} RWF</td>
-                  <td />
-                </tr>
-              </tfoot>
-            </table>
-          </div>
+          {items.isLoading ? <p className="text-sm text-slate-500">Loading BOQ…</p>
+            : items.error ? <p className="text-sm text-red-700">{errMsg(items.error)} <button type="button" onClick={() => items.refetch()} className="underline">Try again</button></p>
+            : (
+              <div className="max-h-[50vh] overflow-auto">
+                {!rows.length && <p className="mb-2 text-sm text-slate-500">This project has no BOQ items yet. Add them in the BOQ tab.</p>}
+                <table className="w-full border-collapse text-sm">
+                  <SheetHead />
+                  <tbody>
+                    {shown.map((r, i) => (
+                      <Fragment key={r.boq_item_id}>
+                        {r.group !== shown[i - 1]?.group && <tr><td colSpan={12} className={`${cell} bg-slate-50 font-semibold`}>{r.group}</td></tr>}
+                        <SheetRow
+                          row={r}
+                          quantity={n(present[r.boq_item_id])}
+                          amount={n(present[r.boq_item_id]) * n(r.rate)}
+                          input={
+                            <input
+                              type="number" step="any"
+                              aria-label={`Present quantity for item ${r.item_no}`}
+                              value={present[r.boq_item_id] ?? ''}
+                              onChange={e => setPresent(p => ({ ...p, [r.boq_item_id]: e.target.value }))}
+                              className="w-24 rounded border border-brand/50 px-2 py-1 text-right text-sm"
+                            />
+                          }
+                        />
+                      </Fragment>
+                    ))}
+                  </tbody>
+                  <Totals previous={previousTotal} present={presentTotal} />
+                </table>
+              </div>
+            )}
 
-          {touched && validLines.length === 0 && (
-            <p className="text-xs text-red-600">Add at least one complete line item.</p>
-          )}
+          {extras.map((l, i) => (
+            <div key={i} className="flex flex-wrap items-center gap-2">
+              {(['description', 'unit', 'quantity', 'rate'] as const).map(k => (
+                <input
+                  key={k}
+                  type={k === 'quantity' || k === 'rate' ? 'number' : 'text'} step="any"
+                  value={l[k]}
+                  onChange={e => setExtra(i, k, e.target.value)}
+                  placeholder={{ description: 'Description (outside BOQ)', unit: 'Unit', quantity: 'Present qty', rate: 'Rate (RWF)' }[k]}
+                  className={`rounded border border-slate-200 px-2 py-1 text-sm ${k === 'description' ? 'min-w-56 flex-1' : 'w-28'}`}
+                />
+              ))}
+              <button type="button" onClick={() => setExtras(p => p.filter((_, x) => x !== i))} aria-label="Remove line" className="text-red-500 hover:text-red-700"><Trash2 size={14} /></button>
+            </div>
+          ))}
+
+          {touched && unfinished && <p className="text-xs text-red-600">Complete or remove the lines outside the BOQ.</p>}
+          {touched && lines.length === 0 && <p className="text-xs text-red-600">Enter a present quantity for at least one item.</p>}
         </div>
 
         {m.error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{errMsg(m.error)}</p>}
@@ -238,11 +301,21 @@ export default function ProjectInvoices({ id }: { id: string }) {
 
   const q = useQuery({ queryKey: ['invoices', id], queryFn: () => listInvoices(id) })
   const invoices = q.data ?? []
+  const draft = invoices.find(i => i.status === 'Draft')
+
+  const paid = useMutation({
+    mutationFn: (inv: Invoice) => markInvoicePaid(inv.id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['invoices', id] })
+      mgmtKeys.forEach(k => qc.invalidateQueries({ queryKey: [k] }))
+    },
+  })
 
   const del = useMutation({
     mutationFn: (inv: Invoice) => deleteInvoice(inv.id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['invoices', id] })
+      qc.invalidateQueries({ queryKey: ['invoice-items', id] })
       mgmtKeys.forEach(k => qc.invalidateQueries({ queryKey: [k] }))
       setDeleting(null)
     },
@@ -259,7 +332,9 @@ export default function ProjectInvoices({ id }: { id: string }) {
         </div>
         <button
           onClick={() => setDlg({ kind: 'new' })}
-          className="flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white"
+          disabled={!q.isSuccess || !!draft}
+          title={draft ? `Submit or delete draft ${draft.invoice_no} first` : undefined}
+          className="flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white disabled:opacity-50"
         >
           <Plus size={16} /> New Invoice
         </button>
@@ -281,6 +356,9 @@ export default function ProjectInvoices({ id }: { id: string }) {
           })}
         </div>
       )}
+
+      {draft && <p className="text-sm text-amber-700">Submit or delete draft {draft.invoice_no} before starting the next invoice.</p>}
+      {paid.error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{errMsg(paid.error)}</p>}
 
       {q.error && (
         <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">
@@ -309,7 +387,7 @@ export default function ProjectInvoices({ id }: { id: string }) {
                   </button>
                   <div>
                     <p className="font-semibold">{inv.invoice_no}</p>
-                    <p className="text-xs text-slate-500">{dmy(inv.invoice_date)} · {inv.lines.length} line{inv.lines.length !== 1 ? 's' : ''}</p>
+                    <p className="text-xs text-slate-500">{dmy(inv.invoice_date)} · {inv.lines.filter(l => n(l.quantity) !== 0).length} billed</p>
                   </div>
                 </div>
 
@@ -317,8 +395,9 @@ export default function ProjectInvoices({ id }: { id: string }) {
                   <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${statusColor[inv.status]}`}>{inv.status}</span>
                   <p className="font-semibold tnum">{rwf(parseFloat(inv.total))}</p>
                   <div className="flex gap-2">
-                    <button onClick={() => setDlg({ kind: 'edit', invoice: inv })} className="text-xs text-brand hover:underline">Edit</button>
-                    <button onClick={() => { del.reset(); setDeleting(inv) }} className="text-xs text-red-600 hover:underline">Delete</button>
+                    {inv.status === 'Submitted' && <button disabled={paid.isPending} onClick={() => paid.mutate(inv)} className="text-xs text-emerald-700 hover:underline">Mark paid</button>}
+                    {inv.latest && <button onClick={() => setDlg({ kind: 'edit', invoice: inv })} className="text-xs text-brand hover:underline">Edit</button>}
+                    {inv.latest && <button onClick={() => { del.reset(); setDeleting(inv) }} className="text-xs text-red-600 hover:underline">Delete</button>}
                   </div>
                 </div>
               </div>
@@ -326,32 +405,15 @@ export default function ProjectInvoices({ id }: { id: string }) {
               {expanded === inv.id && (
                 <div className="border-t border-slate-100 px-5 pb-4">
                   {inv.notes && <p className="mb-3 mt-3 text-sm text-slate-500">{inv.notes}</p>}
-                  <table className="w-full text-sm">
-                    <thead className="bg-slate-50 text-xs text-slate-500">
-                      <tr>
-                        {['Description', 'Unit', 'Qty', 'Rate (RWF)', 'Amount (RWF)'].map(h => (
-                          <th key={h} className="px-3 py-2 text-left font-medium">{h}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {inv.lines.map(line => (
-                        <tr key={line.id} className="border-t border-slate-100">
-                          <td className="px-3 py-2">{line.description}</td>
-                          <td className="px-3 py-2">{line.unit}</td>
-                          <td className="px-3 py-2 tnum">{formatDecimal(line.quantity)}</td>
-                          <td className="px-3 py-2 tnum">{formatDecimal(line.rate)}</td>
-                          <td className="px-3 py-2 font-medium tnum">{formatDecimal(line.amount)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                    <tfoot>
-                      <tr className="border-t-2 border-slate-200 bg-slate-50">
-                        <td colSpan={4} className="px-3 py-2 text-right font-semibold">Total</td>
-                        <td className="px-3 py-2 font-semibold tnum">{formatDecimal(inv.total)} RWF</td>
-                      </tr>
-                    </tfoot>
-                  </table>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="w-full border-collapse text-sm">
+                      <SheetHead />
+                      <tbody>
+                        {inv.lines.map((line, i) => <SheetRow key={i} row={line} quantity={n(line.quantity)} amount={n(line.amount)} />)}
+                      </tbody>
+                      <Totals previous={n(inv.previous_total)} present={n(inv.total)} />
+                    </table>
+                  </div>
                 </div>
               )}
             </div>

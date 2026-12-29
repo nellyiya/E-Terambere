@@ -33,6 +33,11 @@ BLOB = {
 # create_all() creates missing tables but does not add columns
 # to tables that already exist.
 NEW_COLUMNS = {
+    "invoice_lines": [
+        ("boq_item_id", "INTEGER"),
+        ("item_no", "VARCHAR(50)"),
+        ("boq_quantity", "NUMERIC"),
+    ],
     "report_photos": [
         ("content_type", "VARCHAR(50)"),
         ("data", BLOB),
@@ -569,6 +574,16 @@ def migrate_boq_bills():
     print("BOQ bill migration completed.")
 
 
+def migrate_invoice_description():
+    """BOQ descriptions can be longer than the old 300 character limit."""
+    if engine.dialect.name != "postgresql":
+        return
+    columns = {c["name"]: c for c in inspect(engine).get_columns("invoice_lines")}
+    if getattr(columns["description"]["type"], "length", None):
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE invoice_lines ALTER COLUMN description TYPE TEXT"))
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     # Create any missing tables without deleting existing tables or records.
@@ -576,6 +591,7 @@ async def lifespan(_: FastAPI):
 
     # Add missing columns to existing tables.
     ensure_columns()
+    migrate_invoice_description()
     migrate_project_labor_categories()
     migrate_boq_item_no_to_text()
     migrate_item_no_not_unique()
