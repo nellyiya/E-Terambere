@@ -151,27 +151,9 @@ def stats(db: Session, ids: list[int]) -> dict[int, dict]:
         .where(BoqItem.project_id.in_(ids), Report.status == APPROVED)
         .group_by(ReportWork.boq_item_id)
     )
-    manual_verified_qty = q(
-        select(BoqVerifiedProgress.boq_item_id, func.sum(BoqVerifiedProgress.verified_quantity))
-        .join(BoqItem, BoqItem.id == BoqVerifiedProgress.boq_item_id)
-        .where(BoqItem.project_id.in_(ids))
-        .group_by(BoqVerifiedProgress.boq_item_id)
-    )
-    report_verified_qty = q(
-        select(ReportWork.boq_item_id, func.sum(ReportWorkVerification.verified_quantity))
-        .join(ReportWork, ReportWork.id == ReportWorkVerification.report_work_id)
-        .join(Report, Report.id == ReportWork.report_id)
-        .join(BoqItem, BoqItem.id == ReportWork.boq_item_id)
-        .where(BoqItem.project_id.in_(ids), Report.status == APPROVED)
-        .group_by(ReportWork.boq_item_id)
-    )
     earned = {pid: Decimal("0") for pid in ids}
     for item_id, pid, rate, boq_qty in boq_rows:
-        reported = Decimal(str(reported_qty.get(item_id) or 0))
-        verified = Decimal(str(manual_verified_qty.get(item_id) or 0)) + Decimal(
-            str(report_verified_qty.get(item_id) or 0)
-        )
-        qty = max(reported, verified)
+        qty = Decimal(str(reported_qty.get(item_id) or 0))
         earned[pid] += qty * Decimal(str(rate or 0))
     reports = q(select(Report.project_id, func.count()).where(Report.project_id.in_(ids)).group_by(Report.project_id))
     approved = q(select(Report.project_id, func.count()).where(Report.project_id.in_(ids), Report.status == APPROVED).group_by(Report.project_id))
@@ -180,42 +162,22 @@ def stats(db: Session, ids: list[int]) -> dict[int, dict]:
     return {i: dict(earned=float(earned.get(i) or 0), spent=sum(parts[i].values()) if i in parts else 0, parts=dict(parts[i]) if i in parts else {}, reports=reports.get(i, 0), approved=approved.get(i, 0), sites=sites.get(i, 0)) for i in ids}
 
 def earned_as_of(db: Session, pid: int, as_of: date | None) -> Decimal:
-    """Turnover of one project counting only work dated on or before `as_of` (None = no limit).
-    Same rule as stats(): per BOQ item the larger of approved-reported and admin-verified quantity,
-    capped at the BOQ quantity, times the rate. Used to get turnover inside a date range
-    (earned up to the end date minus earned up to the day before the start date)."""
+    """Turnover of one project counting only approved reported work dated on or before `as_of` (None = no limit).
+    Used to get turnover inside a date range (earned up to the end date minus earned up to the day before the start date)."""
     def q(stmt):
         return {r[0]: r[1] for r in db.execute(stmt).all()}
     rep_w = [BoqItem.project_id == pid, Report.status == APPROVED]
-    man_w = [BoqItem.project_id == pid]
-    ver_w = [BoqItem.project_id == pid, Report.status == APPROVED]
     if as_of:
         rep_w.append(Report.report_date <= as_of)
-        man_w.append(BoqVerifiedProgress.verification_date <= as_of)
-        ver_w.append(ReportWorkVerification.verification_date <= as_of)
     reported_qty = q(
         select(ReportWork.boq_item_id, func.sum(ReportWork.quantity))
         .join(Report, Report.id == ReportWork.report_id)
         .join(BoqItem, BoqItem.id == ReportWork.boq_item_id)
         .where(*rep_w).group_by(ReportWork.boq_item_id)
     )
-    manual_qty = q(
-        select(BoqVerifiedProgress.boq_item_id, func.sum(BoqVerifiedProgress.verified_quantity))
-        .join(BoqItem, BoqItem.id == BoqVerifiedProgress.boq_item_id)
-        .where(*man_w).group_by(BoqVerifiedProgress.boq_item_id)
-    )
-    report_ver_qty = q(
-        select(ReportWork.boq_item_id, func.sum(ReportWorkVerification.verified_quantity))
-        .join(ReportWork, ReportWork.id == ReportWorkVerification.report_work_id)
-        .join(Report, Report.id == ReportWork.report_id)
-        .join(BoqItem, BoqItem.id == ReportWork.boq_item_id)
-        .where(*ver_w).group_by(ReportWork.boq_item_id)
-    )
     total = Decimal("0")
     for item_id, rate, boq_qty in db.execute(select(BoqItem.id, BoqItem.rate, BoqItem.quantity).where(BoqItem.project_id == pid)).all():
-        reported = Decimal(str(reported_qty.get(item_id) or 0))
-        verified = Decimal(str(manual_qty.get(item_id) or 0)) + Decimal(str(report_ver_qty.get(item_id) or 0))
-        qty = max(reported, verified)
+        qty = Decimal(str(reported_qty.get(item_id) or 0))
         total += qty * Decimal(str(rate or 0))
     return total
 
