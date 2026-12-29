@@ -15,7 +15,7 @@ import ProjectSubcontractors from '../components/ProjectSubcontractors'
 import { errMsg } from '../lib/api'
 import { deleteProject, getProject, projectChangedKeys } from '../services/projectsApi'
 import { dot } from './Projects'
-const mgmtTabs: [string, string][] = [['overview', 'Overview'], ['daily-reports', 'Daily Reports'], ['boq', 'BOQ'], ['equipment', 'Equipment'], ['casual-labour', 'Casual Labour'], ['material-costs', 'Material Costs'], ['other-costs', 'Other Costs'], ['subcontractors', 'Subcontractors'], ['invoices', 'Invoices']]
+const mgmtTabs: [string, string][] = [['overview', 'Overview'], ['daily-reports', 'Daily Reports'], ['boq', 'BOQ'], ['equipment', 'Equipment'], ['casual-labour', 'Casual Labour'], ['material-costs', 'Material Costs'], ['other-costs', 'Other Costs'], ['subcontractors', 'Subcontractors']]
 export default function ProjectWorkspace() {
   const { projectId = '', tab = 'overview' } = useParams(), { search, pathname } = useLocation()
   const base = pathname.startsWith('/project-management') ? `/project-management/${projectId}` : `/projects/${projectId}`
