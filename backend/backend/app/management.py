@@ -2231,67 +2231,24 @@ def project_progress(
 ):
     p = find_project(db, code)
 
-    # Manual BOQ quantity verifications, grouped by the date Admin verified them.
-    manual_rows = db.execute(
-        select(
-            BoqVerifiedProgress.verification_date,
-            func.sum(
-                BoqVerifiedProgress.verified_quantity * BoqItem.rate
-            ),
-        )
-        .join(
-            BoqItem,
-            BoqItem.id == BoqVerifiedProgress.boq_item_id,
-        )
-        .where(BoqItem.project_id == p.id)
-        .group_by(BoqVerifiedProgress.verification_date)
-    ).all()
-
-    # Report-work verifications, grouped by verification date.
+    # Approved reported work, grouped by report date.
     report_rows = db.execute(
         select(
-            ReportWorkVerification.verification_date,
-            func.sum(
-                ReportWorkVerification.verified_quantity * BoqItem.rate
-            ),
+            Report.report_date,
+            func.sum(ReportWork.quantity * BoqItem.rate),
             func.count(func.distinct(Report.id)),
         )
-        .join(
-            ReportWork,
-            ReportWork.id == ReportWorkVerification.report_work_id,
-        )
-        .join(
-            Report,
-            Report.id == ReportWork.report_id,
-        )
-        .join(
-            BoqItem,
-            BoqItem.id == ReportWork.boq_item_id,
-        )
-        .where(
-            Report.project_id == p.id,
-            Report.status == APPROVED,
-        )
-        .group_by(ReportWorkVerification.verification_date)
+        .join(ReportWork, ReportWork.report_id == Report.id)
+        .join(BoqItem, BoqItem.id == ReportWork.boq_item_id)
+        .where(Report.project_id == p.id, Report.status == APPROVED)
+        .group_by(Report.report_date)
     ).all()
 
-    # Combine both verification sources by date.
     daily = {}
-
-    for verification_date, value in manual_rows:
-        daily.setdefault(
-            verification_date,
-            {"value": 0.0, "reports": 0},
-        )
-        daily[verification_date]["value"] += float(value or 0)
-
-    for verification_date, value, report_count in report_rows:
-        daily.setdefault(
-            verification_date,
-            {"value": 0.0, "reports": 0},
-        )
-        daily[verification_date]["value"] += float(value or 0)
-        daily[verification_date]["reports"] += report_count or 0
+    for report_date, value, report_count in report_rows:
+        daily.setdefault(report_date, {"value": 0.0, "reports": 0})
+        daily[report_date]["value"] += float(value or 0)
+        daily[report_date]["reports"] += report_count or 0
 
     cum = 0.0
     timeline = []
@@ -2348,14 +2305,10 @@ def project_progress(
             for k in ("Pending", "Approved", "Returned")
         },
         "physical": {
-            "verified_work_value": int(round(cum)),
+            "reported_work_value": int(round(cum)),
             "pct": (
-                min(
-                    100,
-                    round(cum * 100 / p.contract_value),
-                )
-                if p.contract_value
-                else 0
+                min(100, round(cum * 100 / p.contract_value))
+                if p.contract_value else 0
             ),
         },
         "financial": {

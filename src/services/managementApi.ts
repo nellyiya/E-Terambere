@@ -409,7 +409,7 @@ export const getProgress = async (code: string) =>
       pct: number
     }
     physical: {
-      verified_work_value: number
+      reported_work_value: number
       pct: number
     }
   }

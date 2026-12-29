@@ -79,7 +79,7 @@ export default function ProjectProgress({ id }: { id: string }) {
       <section className="space-y-4">
         <div>
           <h2 className="font-semibold">Contract Time Progress</h2>
-          <p className="mt-0.5 text-xs text-slate-500">Admin-verified construction work from manual BOQ verification and approved report verification, valued at BOQ rates, as a share of the contract value ({rwf(d.contract_value)}).</p>
+          <p className="mt-0.5 text-xs text-slate-500">Approved reported construction work valued at BOQ rates, as a share of the contract value ({rwf(d.contract_value)}).</p>
         </div>
         <div className="grid grid-cols-4 gap-4">
           {([['Contract time progress', `${d.physical.pct}%`], ['Approved reports', String(d.reports.Approved)], ['Waiting for review', String(d.reports.Pending)], ['Returned for correction', String(d.reports.Returned)]] as [string, string][]).map(([l, v]) => (
@@ -87,7 +87,7 @@ export default function ProjectProgress({ id }: { id: string }) {
           ))}
         </div>
         {!t.length
-          ? <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-slate-500">No verified work yet. Contract time progress appears here once construction quantities have been verified by the Admin.</div>
+          ? <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-slate-500">No approved work yet. Contract time progress appears here once reports with BOQ items are approved.</div>
           : <>
             <div className="card-shadow rounded-2xl border border-slate-200 bg-white p-5">
               <h3 className="mb-3 text-sm font-semibold">Progress over time</h3>
@@ -129,7 +129,7 @@ export default function ProjectProgress({ id }: { id: string }) {
           <h2 className="font-semibold">Work completed by BOQ item</h2>
           <table className="card-shadow w-full overflow-hidden rounded-2xl border border-slate-200 bg-white text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-              <tr>{['Item No', 'Description', 'Unit', 'Contract qty', 'Verified qty', 'Progress'].map(h => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
+              <tr>{['Item No', 'Description', 'Unit', 'Contract qty', 'Reported qty', 'Progress'].map(h => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
             </thead>
             <tbody>
               {boq.data.map(b => (
@@ -138,12 +138,12 @@ export default function ProjectProgress({ id }: { id: string }) {
                   <td className="px-4 py-3">{b.description}</td>
                   <td className="px-4 py-3">{b.unit}</td>
                   <td className="px-4 py-3">{b.quantity != null ? formatDecimal(b.quantity) : '—'}</td>
-                  <td className="px-4 py-3 tnum">{formatDecimal(b.verifiedQuantity)}</td>
+                  <td className="px-4 py-3 tnum">{formatDecimal(b.quantityDone)}</td>
                   <td className="px-4 py-3">
                     {b.quantity
                       ? <div className="flex items-center gap-2">
-                          <div className="h-2 w-24 rounded bg-slate-100"><div className="h-2 rounded bg-brand" style={{ width: `${Math.min(100, (Number(b.verifiedQuantity) / Number(b.quantity)) * 100)}%` }} /></div>
-                          {Math.min(100, Math.round((Number(b.verifiedQuantity) / Number(b.quantity)) * 100))}%
+                          <div className="h-2 w-24 rounded bg-slate-100"><div className="h-2 rounded bg-brand" style={{ width: `${Math.min(100, (Number(b.quantityDone) / Number(b.quantity)) * 100)}%` }} /></div>
+                          {Math.min(100, Math.round((Number(b.quantityDone) / Number(b.quantity)) * 100))}%
                         </div>
                       : '—'}
                   </td>
