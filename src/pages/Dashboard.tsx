@@ -113,13 +113,16 @@ const Ring = ({
   value,
   label,
   sub,
+  color,
 }: {
   value: number
   label: string
   sub: string
+  color?: string
 }) => {
   const r = 42
   const c = 2 * Math.PI * r
+  const stroke = color ?? BRAND
 
   return (
     <div className="flex items-center gap-4">
@@ -138,7 +141,7 @@ const Ring = ({
             cy="50"
             r={r}
             fill="none"
-            stroke={BRAND}
+            stroke={stroke}
             strokeWidth="9"
             strokeLinecap="round"
             strokeDasharray={c}
@@ -147,7 +150,7 @@ const Ring = ({
           />
         </svg>
 
-        <span className="absolute inset-0 grid place-items-center text-lg font-semibold tnum text-brand">
+        <span className="absolute inset-0 grid place-items-center text-lg font-semibold tnum" style={{ color: stroke }}>
           {value}%
         </span>
       </div>
@@ -307,10 +310,10 @@ export default function Dashboard() {
       {/* CHARTS */}
       <div className="grid grid-cols-1 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-3">
 
-        {/* PHYSICAL AND FINANCIAL PROGRESS BY MONTH */}
+        {/* CONTRACT TIME AND FINANCIAL PROGRESS BY MONTH */}
         <Panel
           i={2}
-          title="Physical and financial progress"
+          title="Contract time and financial progress"
           sub="Average across your projects at the end of each month"
           icon={ClipboardCheck}
           className="min-h-[20rem] lg:col-span-2 lg:min-h-0"
@@ -342,7 +345,7 @@ export default function Dashboard() {
                     />
                     <Tooltip {...tip} formatter={(v: number, name: string) => [`${v}%`, name]} />
                     <Legend wrapperStyle={{ fontSize: 12, paddingTop: 12 }} />
-                    <Line dataKey="physical" name="Physical progress" stroke={BRAND} strokeWidth={2} dot={{ r: 4, fill: BRAND }} />
+                    <Line dataKey="physical" name="Contract time progress" stroke={BRAND} strokeWidth={2} dot={{ r: 4, fill: BRAND }} />
                     <Line dataKey="financial" name="Financial progress" stroke={ORANGE} strokeWidth={2} dot={{ r: 4, fill: ORANGE }} />
                   </LineChart>
                 </ResponsiveContainer>
@@ -351,24 +354,32 @@ export default function Dashboard() {
           )}
         </Panel>
 
-        {/* PHYSICAL + FINANCIAL PROGRESS */}
+        {/* PROGRESS RINGS */}
         <Panel
           i={3}
           title="Progress"
-          sub="Average physical and financial progress across your projects"
+          sub="Average progress across your projects"
           icon={ClipboardCheck}
           className="lg:min-h-0"
         >
           <div className="flex flex-1 flex-col justify-around gap-6">
             <Ring
               value={clamp(k.avg)}
-              label="Physical progress"
+              label="Contract time progress"
               sub="Average work done across projects"
+              color={BRAND}
             />
             <Ring
               value={clamp(k.avgFinancial)}
               label="Financial progress"
               sub="Average financial progress across projects"
+              color={ORANGE}
+            />
+            <Ring
+              value={0}
+              label="Invoicing progress"
+              sub="Average invoiced vs contract value"
+              color="#8b5cf6"
             />
           </div>
         </Panel>
