@@ -366,7 +366,7 @@ export default function Dashboard() {
             <Ring
               value={clamp(k.avg)}
               label="Contract time progress"
-              sub="Average work done across projects"
+              sub="Average time elapsed across projects"
               color={BRAND}
             />
             <Ring
