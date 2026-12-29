@@ -1,0 +1,20 @@
+ backend/backend/app/admin.py                       |  187 [32m+[m[31m-[m
+ .../backend/app/admin.py.backup-20261208-085600    | 1797 [32m++++++++++++++++++++[m
+ backend/backend/app/main.py                        |   82 [32m+[m[31m-[m
+ backend/backend/app/main.py.backup-20261208-085600 |  442 [32m+++++[m
+ backend/backend/app/models.py                      |   26 [32m+[m[31m-[m
+ .../backend/app/models.py.backup-20261208-085600   |  391 [32m+++++[m
+ backend/backend/app/supervisor_auth.py             |   61 [32m+[m[31m-[m
+ backend/backend/boq_prj002_before_hierarchy.json   |  725 [32m++++++++[m
+ backend/boq_item_no_text_migration.sql             |    5 [32m+[m
+ labor-rename-before-cleanup/Layout.tsx             |   64 [32m+[m
+ labor-rename-before-cleanup/ProjectSections.tsx    |  366 [32m++++[m
+ labor-rename-before-cleanup/ReportDialog.tsx       | 1150 [32m+++++++++++++[m
+ labor-rename-before-cleanup/ReportReview.tsx       |  367 [32m++++[m
+ labor-rename-before-cleanup/Wages.tsx              |  214 [32m+++[m
+ .../ProjectBoq.tsx.backup-20261208-085600          | 1244 [32m++++++++++++++[m
+ src/components/ReportDialog.tsx                    |   18 [32m+[m[31m-[m
+ src/pages/Wages.tsx                                |  206 [32m++[m[31m-[m
+ src/services/boqApi.ts.backup-20261208-085600      |  290 [32m++++[m
+ src/services/wages.ts                              |   32 [32m+[m[31m-[m
+ 19 files changed, 7549 insertions(+), 118 deletions(-)

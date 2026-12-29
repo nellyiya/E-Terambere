@@ -37,6 +37,7 @@ from .models import (
     ContractSubsection,
     CostEntry,
     EquipmentRegister,
+    Invoice,
     MaterialRegister,
     Project,
     ProjectRate,
@@ -2297,6 +2298,16 @@ def project_progress(
     turnover = stats(db, [p.id])[p.id]["earned"]
     fin_pct = fin_progress(p.contract_value, turnover)
 
+    # Invoicing total for this project
+    from .models import InvoiceLine as IL
+    inv_total = db.scalar(
+        select(func.coalesce(func.sum(IL.amount), 0))
+        .join(Invoice, Invoice.id == IL.invoice_id)
+        .where(Invoice.project_id == p.id)
+    ) or 0
+    inv_total = float(inv_total)
+    inv_pct = round(inv_total * 100 / cum, 1) if cum > 0 else 0.0
+
     return {
         "contract_value": p.contract_value,
         "timeline": timeline,
@@ -2317,5 +2328,9 @@ def project_progress(
             "budget": p.contract_value,
             "remaining": p.contract_value - int(round(turnover)),
             "pct": fin_pct,
+        },
+        "invoicing": {
+            "total": int(round(inv_total)),
+            "pct": inv_pct,
         },
     }

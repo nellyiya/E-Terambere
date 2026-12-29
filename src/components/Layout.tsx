@@ -14,6 +14,7 @@ import {
   Package,
   Receipt,
   Handshake,
+  FileCheck,
 } from 'lucide-react'
 import { useCallback, useState, type CSSProperties } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -35,6 +36,7 @@ export const nav = [
   ['Subcontractors', '/subcontractors', Handshake],
   ['Daily Reports', '/reports', FileText],
   ['Project Management', '/project-management', Wallet],
+  ['Invoices', '/invoices', FileCheck],
   ['Settings', '/settings', Settings],
 ] as const
 

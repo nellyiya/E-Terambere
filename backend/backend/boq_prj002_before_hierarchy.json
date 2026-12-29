@@ -1,0 +1,725 @@
+{
+  "project_id": 5,
+  "created_at": "2026-12-05T11:15:44.807626",
+  "bills": [
+    {
+      "id": 8,
+      "bill_number": 1
+    },
+    {
+      "id": 9,
+      "bill_number": 2
+    },
+    {
+      "id": 10,
+      "bill_number": 3
+    },
+    {
+      "id": 11,
+      "bill_number": 4
+    },
+    {
+      "id": 12,
+      "bill_number": 5
+    },
+    {
+      "id": 13,
+      "bill_number": 6
+    }
+  ],
+  "items": [
+    {
+      "id": 1,
+      "bill_id": 8,
+      "item_no": "101",
+      "description": "Mobilization of machines, tools and equipment, Pumping water from the site during implementation, temporary drainage for \u2026.(see details in tender document)",
+      "unit": "Ls",
+      "quantity": "1.00",
+      "rate": "80000000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 2,
+      "bill_id": 8,
+      "item_no": "102",
+      "description": "Preparation of as built drawings: Establish as built plans of all the structures as described in in the tender doc",
+      "unit": "Ls",
+      "quantity": "1.00",
+      "rate": "2500000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 3,
+      "bill_id": 8,
+      "item_no": "103",
+      "description": "Contractor\u2019s demobilization",
+      "unit": "Ls",
+      "quantity": "1.00",
+      "rate": "10000000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 4,
+      "bill_id": 9,
+      "item_no": "201",
+      "description": "Site clearing: Clear the sites of dam foundation of all loose materials, bush and vegetation including cutting of small trees etc (see tender doc)",
+      "unit": "m2",
+      "quantity": "14740.51",
+      "rate": "300.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 6,
+      "bill_id": 9,
+      "item_no": "202",
+      "description": "Temporary diversion for works in river: This price includes bush cutting and vegetation, removal of small trees, excavation of appropriate open canal for diversion, temporary bridge or etc(see tender doc)",
+      "unit": "Ls",
+      "quantity": "1.00",
+      "rate": "16000000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 7,
+      "bill_id": 9,
+      "item_no": "203",
+      "description": "Earthwork for excavations in normal EE Earthwork for excavations in normal material including clearing and removal to stockpile for re-use as fill material or etc (see tender doc)",
+      "unit": "m3",
+      "quantity": "4194.34",
+      "rate": "4000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 8,
+      "bill_id": 9,
+      "item_no": "204",
+      "description": "Earthwork for embankment filling: The filling work will be done by using back fill materials approved by supervisor basing on soil results in massive quantity for ... (see more  details in the tender doc)",
+      "unit": "m3",
+      "quantity": "67286.77",
+      "rate": "7800.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 9,
+      "bill_id": 9,
+      "item_no": "205",
+      "description": "Grassing for downstream embankment slope: Provide and plant approved local grass on the downstream embankment slope after ...(see tender doc)",
+      "unit": "m2",
+      "quantity": "4870.00",
+      "rate": "2300.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 10,
+      "bill_id": 9,
+      "item_no": "206",
+      "description": "Site excavation under water",
+      "unit": "m3",
+      "quantity": "13312.47",
+      "rate": "8500.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 11,
+      "bill_id": 9,
+      "item_no": "207",
+      "description": "Upstream rock protection (rip-rap 0.30 and filter 0.15 gravel + sand 0.05)",
+      "unit": "m2",
+      "quantity": "5224.00",
+      "rate": "17500.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 12,
+      "bill_id": 9,
+      "item_no": "208",
+      "description": "Stone masonry including sand underlay",
+      "unit": "m3",
+      "quantity": "190.76",
+      "rate": "70000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 13,
+      "bill_id": 9,
+      "item_no": "209",
+      "description": "Rock fill for abutment of backfill or filter device",
+      "unit": "m3",
+      "quantity": "603.56",
+      "rate": "35000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 14,
+      "bill_id": 9,
+      "item_no": "210",
+      "description": "Fine granular material for filter",
+      "unit": "m3",
+      "quantity": "1298.00",
+      "rate": "69500.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 15,
+      "bill_id": 9,
+      "item_no": "211",
+      "description": "Raw granular material for filter",
+      "unit": "m3",
+      "quantity": "1740.00",
+      "rate": "38000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 16,
+      "bill_id": 9,
+      "item_no": "212",
+      "description": "Geotextile - equivalent Bidim S71 or Kaytech U44",
+      "unit": "m2",
+      "quantity": "4160.00",
+      "rate": "4500.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 17,
+      "bill_id": 9,
+      "item_no": "213",
+      "description": "Geotextile - equivalent Bidim S51 or Kaytech U34",
+      "unit": "m2",
+      "quantity": "4040.00",
+      "rate": "4000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 18,
+      "bill_id": 9,
+      "item_no": "214",
+      "description": "Laterite top layer backfill for the carriage way",
+      "unit": "m3",
+      "quantity": "370.40",
+      "rate": "12000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 19,
+      "bill_id": 10,
+      "item_no": "301",
+      "description": "Works excavation - light soil",
+      "unit": "m3",
+      "quantity": "2806.00",
+      "rate": "4200.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 20,
+      "bill_id": 10,
+      "item_no": "302",
+      "description": "Works excavation - compacted soil",
+      "unit": "m3",
+      "quantity": "1600.00",
+      "rate": "5000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 21,
+      "bill_id": 10,
+      "item_no": "303",
+      "description": "Stone pitching of 0.30m on underlay of 0.10 m",
+      "unit": "m3",
+      "quantity": "90.00",
+      "rate": "70000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 22,
+      "bill_id": 10,
+      "item_no": "304",
+      "description": "Underwork concrete measured at 150 kg/m\u00b3",
+      "unit": "m3",
+      "quantity": "187.30",
+      "rate": "140000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 23,
+      "bill_id": 10,
+      "item_no": "305",
+      "description": "Reinforced concrete measured at 350 kg/m\u00b3",
+      "unit": "m3",
+      "quantity": "309.52",
+      "rate": "480000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 24,
+      "bill_id": 10,
+      "item_no": "306",
+      "description": "Stone masonry including sand underlay",
+      "unit": "m3",
+      "quantity": "180.00",
+      "rate": "70000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 25,
+      "bill_id": 10,
+      "item_no": "307",
+      "description": "Water stop joint",
+      "unit": "m",
+      "quantity": "160.00",
+      "rate": "22500.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 26,
+      "bill_id": 10,
+      "item_no": "308",
+      "description": "Raw granular material for filter",
+      "unit": "m3",
+      "quantity": "25.00",
+      "rate": "38000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 27,
+      "bill_id": 10,
+      "item_no": "309",
+      "description": "Stripped wooden logs 0.25 m for pedestrian bridge on main drains",
+      "unit": "m",
+      "quantity": "30.80",
+      "rate": "6000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 28,
+      "bill_id": 10,
+      "item_no": "310",
+      "description": "Balustrade for pedestrian bridge",
+      "unit": "kg",
+      "quantity": "135.00",
+      "rate": "4500.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 29,
+      "bill_id": 10,
+      "item_no": "311",
+      "description": "Rungs anchored in concrete",
+      "unit": "kg",
+      "quantity": "94.00",
+      "rate": "4500.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 30,
+      "bill_id": 11,
+      "item_no": "401",
+      "description": "Works excavation - light soil",
+      "unit": "m3",
+      "quantity": "1080.33",
+      "rate": "4200.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 31,
+      "bill_id": 11,
+      "item_no": "402",
+      "description": "Site excavation under water",
+      "unit": "m3",
+      "quantity": "94.00",
+      "rate": "8500.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 32,
+      "bill_id": 11,
+      "item_no": "403",
+      "description": "Underwork concrete measured at 150 kg/m\u00b3",
+      "unit": "m3",
+      "quantity": "9.60",
+      "rate": "140000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 33,
+      "bill_id": 11,
+      "item_no": "404",
+      "description": "Stone masonry including sand underlay",
+      "unit": "m3",
+      "quantity": "52.30",
+      "rate": "70000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 34,
+      "bill_id": 11,
+      "item_no": "405",
+      "description": "Water stop joint",
+      "unit": "m",
+      "quantity": "40.00",
+      "rate": "22500.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 35,
+      "bill_id": 11,
+      "item_no": "406",
+      "description": "Concrete culverts \u2013 Diam. 400 mm",
+      "unit": "m",
+      "quantity": "0.00",
+      "rate": "90000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 36,
+      "bill_id": 11,
+      "item_no": "407",
+      "description": "Twin Sluice rack gate (h x l x e): 500 x 1000 x 8 mm with galvanized steel materials according to the size mentioned on drawings",
+      "unit": "pcs",
+      "quantity": "1.00",
+      "rate": "25000000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 37,
+      "bill_id": 11,
+      "item_no": "408",
+      "description": "Sluice rack gate (h x l x e): 1000 x 1000 x 8 mm with galvanized steel materials according to the  size mentioned on drawings",
+      "unit": "pcs",
+      "quantity": "1.00",
+      "rate": "17000000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 38,
+      "bill_id": 11,
+      "item_no": "409",
+      "description": "Staff gage",
+      "unit": "m",
+      "quantity": "1.00",
+      "rate": "1000000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 39,
+      "bill_id": 11,
+      "item_no": "410",
+      "description": "Metallic rack trap with locking device",
+      "unit": "kg",
+      "quantity": "112.00",
+      "rate": "10000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 40,
+      "bill_id": 11,
+      "item_no": "411",
+      "description": "Galvanized iron pipe railing of 63 mm, 3 mm thickness well welded and anchored in concrete of 20x20cm (LXW) and height of 50cm ( 30cm below the ground and 20cm above the ground),\u2026 ( see the tender doc)",
+      "unit": "m",
+      "quantity": "32800.00",
+      "rate": "2500.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 41,
+      "bill_id": 11,
+      "item_no": "412",
+      "description": "Butterfly type valve 400 mm diameter \u2013 PN10                                                     Supply and install butterfly valve of 400 mm diameter for HDPE pipe including fixing in place, transportation, welding, fittings, bolts, nuts, etc  in nominal pressure of 10 bar all complete as shown in drawing and as described in Specifications",
+      "unit": "pcs",
+      "quantity": "4.00",
+      "rate": "5650900.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 42,
+      "bill_id": 11,
+      "item_no": "413",
+      "description": "Needle type valve 400 mm diameter \u2013 PN10                                                     Supply and install needle valve of 400 mm diameter for HDPE pipe including fixing in place, transportation, welding, fittings, bolts etc  in nominal pressure of 10 bar all complete as shown in drawing and as described in Specifications. The operation of the valve shall be done locally through gear with hand wheel located on the top of the structure with a spindle.  The hand wheel shall be lockable to prevent unauthorized operation.",
+      "unit": "pcs",
+      "quantity": "2.00",
+      "rate": "37100600.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 43,
+      "bill_id": 11,
+      "item_no": "414",
+      "description": "Dismantling joints 400 mm diameter",
+      "unit": "pcs",
+      "quantity": "3.00",
+      "rate": "1923920.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 44,
+      "bill_id": 11,
+      "item_no": "415",
+      "description": "Steel pipe 1000 mm diameter                         Supply and install 1000 mm diameter steel pipe with 7.1 mm wall thickness including fixing in place, welding, fittings, jointing, internal and external protection painting  etc all complete as shown in the drawings and as described in Specifications",
+      "unit": "m",
+      "quantity": "72.00",
+      "rate": "1325200.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 45,
+      "bill_id": 11,
+      "item_no": "416",
+      "description": "Steel pipe 400 mm diameter (5mm thick)                                                                             Supply of 2.5m length 400 mm nominal diameter steel pipe, flanged both sides, internally and externally protected with FBE  coats",
+      "unit": "pcs",
+      "quantity": "2.00",
+      "rate": "3898000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 46,
+      "bill_id": 11,
+      "item_no": "417",
+      "description": "Steel pipe 400 mm diameter (5mm thick)                                                                             Supply of 1.5m length 400 mm nominal diameter steel pipe, flanged one side, internally and externally protected with FBE  coats with",
+      "unit": "pcs",
+      "quantity": "1.00",
+      "rate": "2394680.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 47,
+      "bill_id": 11,
+      "item_no": "418",
+      "description": "Steel pipe reducer 1000 to 400 mm diameter (7.1 mm thick)                                                                    Supply of reducer of 1000 to 400 mm nominal diameter steel pipe, with flange on the 400 mm side, internally and externally protected with FBE  coats (1.6m length)",
+      "unit": "pcs",
+      "quantity": "1.00",
+      "rate": "16375900.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 48,
+      "bill_id": 11,
+      "item_no": "419",
+      "description": "Steel pipe T - Section 2 m long 1000 mm diameter (7.1 mm thick) with two 400 mm diameter flanged branches                                                                     Supply of 2 m long T-section 1000 mm with 400 mm flanged branches, internally and externally protected with FBE  coats all complete as per the drawings and described in Specifications",
+      "unit": "pcs",
+      "quantity": "1.00",
+      "rate": "5516450.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 49,
+      "bill_id": 11,
+      "item_no": "420",
+      "description": "Steel Pipe Tee Section, 1000 mm diameter, 7.1 mm wall thickness, main run 2.0m long with one 2 m long branch                                                                  internally and externally protected with FBE  coats",
+      "unit": "pcs",
+      "quantity": "1.00",
+      "rate": "10919100.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 50,
+      "bill_id": 11,
+      "item_no": "421",
+      "description": "Reinforced concrete measured at 350 kg/m\u00b3",
+      "unit": "m3",
+      "quantity": "178.00",
+      "rate": "480000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 51,
+      "bill_id": 12,
+      "item_no": "501",
+      "description": "Carriage way earthworks - new road including ditches",
+      "unit": "m",
+      "quantity": "695.00",
+      "rate": "25000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 52,
+      "bill_id": 12,
+      "item_no": "502",
+      "description": "Laterite top layer backfill for the carriage way",
+      "unit": "m3",
+      "quantity": "834.00",
+      "rate": "12000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 53,
+      "bill_id": 12,
+      "item_no": "503",
+      "description": "Culvert irrigation  channel diameter 800mm",
+      "unit": "m",
+      "quantity": "16.00",
+      "rate": "250000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 54,
+      "bill_id": 12,
+      "item_no": "504",
+      "description": "Works excavation - light soil",
+      "unit": "m3",
+      "quantity": "16.00",
+      "rate": "4200.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 55,
+      "bill_id": 12,
+      "item_no": "505",
+      "description": "Underwork concrete measured at 150 kg/m\u00b3",
+      "unit": "m3",
+      "quantity": "10.56",
+      "rate": "140000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 56,
+      "bill_id": 12,
+      "item_no": "506",
+      "description": "Reinforced concrete measured at 350 kg/m\u00b3",
+      "unit": "m3",
+      "quantity": "1.80",
+      "rate": "480000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 57,
+      "bill_id": 12,
+      "item_no": "507",
+      "description": "Stone masonry including sand underlay",
+      "unit": "m3",
+      "quantity": "12.00",
+      "rate": "70000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 58,
+      "bill_id": 13,
+      "item_no": "601",
+      "description": "Works excavation - light soil",
+      "unit": "m3",
+      "quantity": "159.20",
+      "rate": "4200.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 59,
+      "bill_id": 13,
+      "item_no": "602",
+      "description": "Underwork concrete measured at 150 kg/m\u00b3",
+      "unit": "m3",
+      "quantity": "4.80",
+      "rate": "140000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 60,
+      "bill_id": 13,
+      "item_no": "603",
+      "description": "Reinforced concrete measured at 350 kg/m\u00b3 including form work and scaffolding and re-bars not included",
+      "unit": "m3",
+      "quantity": "24.00",
+      "rate": "480000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 61,
+      "bill_id": 13,
+      "item_no": "604",
+      "description": "Stone masonry including sand underlay",
+      "unit": "m3",
+      "quantity": "80.00",
+      "rate": "70000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 62,
+      "bill_id": 13,
+      "item_no": "605",
+      "description": "Rip-rap - rocks 20-30 kg",
+      "unit": "m3",
+      "quantity": "15.50",
+      "rate": "40000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 63,
+      "bill_id": 13,
+      "item_no": "606",
+      "description": "Wooden bridge deck logs 0.25 m diameter - joint together with #6 mm (Deck in reinforced concrete)",
+      "unit": "m3",
+      "quantity": "0.00",
+      "rate": "342000.00000",
+      "section_id": null,
+      "subsection_id": null
+    },
+    {
+      "id": 64,
+      "bill_id": 13,
+      "item_no": "607",
+      "description": "Reinforcement bars",
+      "unit": "kg",
+      "quantity": "185.00",
+      "rate": "2500.00000",
+      "section_id": null,
+      "subsection_id": null
+    }
+  ]
+}

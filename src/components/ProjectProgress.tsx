@@ -66,13 +66,20 @@ export default function ProjectProgress({ id }: { id: string }) {
         <div className="flex items-center justify-between">
           <div>
             <h2 className="font-semibold">Invoicing Progress</h2>
-            <p className="mt-0.5 text-xs text-slate-500">(Total Invoiced ÷ Contract Value) × 100</p>
+            <p className="mt-0.5 text-xs text-slate-500">(Total Invoiced ÷ Approved Reported Work Value) × 100</p>
           </div>
-          <span className="text-3xl font-bold tnum text-slate-400">—</span>
+          <span className={`text-3xl font-bold tnum ${d.invoicing.pct > 100 ? 'text-red-600' : 'text-brand'}`}>{d.invoicing.pct}%</span>
         </div>
-        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-500">
-          No invoices recorded yet. Invoicing progress will appear here once invoices are added.
+        <ProgressBar pct={d.invoicing.pct} over={d.invoicing.pct > 100} />
+        <div className="grid grid-cols-2 gap-4 pt-2">
+          <StatCard label="Total invoiced" value={rwf(d.invoicing.total)} />
+          <StatCard label="Approved reported work value" value={rwf(d.physical.reported_work_value)} />
         </div>
+        {d.invoicing.total === 0 && (
+          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-center text-sm text-slate-500">
+            No invoices yet. Add invoices from the Invoices tab.
+          </div>
+        )}
       </section>
 
       {/* ── Contract Time Progress ── */}

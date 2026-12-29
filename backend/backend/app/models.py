@@ -671,6 +671,39 @@ class WorkerCategory(Base):
     )
 
 
+class Invoice(Base):
+    __tablename__ = "invoices"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    invoice_no: Mapped[str] = mapped_column(String(80), nullable=False)
+    invoice_date: Mapped[date] = mapped_column(Date, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="Draft")  # Draft | Submitted | Paid
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    lines: Mapped[list["InvoiceLine"]] = relationship(
+        cascade="all, delete-orphan",
+        order_by="InvoiceLine.id",
+    )
+
+
+class InvoiceLine(Base):
+    __tablename__ = "invoice_lines"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    invoice_id: Mapped[int] = mapped_column(
+        ForeignKey("invoices.id", ondelete="CASCADE"), index=True
+    )
+    description: Mapped[str] = mapped_column(String(300), nullable=False)
+    unit: Mapped[str] = mapped_column(String(20), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(38, 10), nullable=False)
+    rate: Mapped[Decimal] = mapped_column(Numeric(38, 10), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(78, 20), nullable=False)
+
+
 class ProjectLaborCategory(Base):
     __tablename__ = "project_labor_categories"
     __table_args__ = (UniqueConstraint("project_id", "name"),)

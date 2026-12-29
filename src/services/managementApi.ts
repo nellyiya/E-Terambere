@@ -27,6 +27,7 @@ export const mgmtKeys = [
   'project',
   'projects',
   'boq-full',
+  'invoices',
 ]
 
 export interface MRow {
@@ -412,7 +413,63 @@ export const getProgress = async (code: string) =>
       reported_work_value: number
       pct: number
     }
+    invoicing: {
+      total: number
+      pct: number
+    }
   }
+
+// ------------------------------------------------------------
+// Invoices
+
+export type InvoiceStatus = 'Draft' | 'Submitted' | 'Paid'
+
+export interface InvoiceLine {
+  id: number
+  description: string
+  unit: string
+  quantity: string
+  rate: string
+  amount: string
+}
+
+export interface Invoice {
+  id: number
+  invoice_no: string
+  invoice_date: string
+  status: InvoiceStatus
+  notes: string | null
+  total: string
+  lines: InvoiceLine[]
+}
+
+export interface InvoiceLineInput {
+  description: string
+  unit: string
+  quantity: string
+  rate: string
+}
+
+export interface InvoiceInput {
+  invoice_no: string
+  invoice_date: string
+  status: InvoiceStatus
+  notes: string
+  lines: InvoiceLineInput[]
+}
+
+export const listInvoices = async (code: string) =>
+  (await api.get(`/projects/${code}/invoices`)).data as Invoice[]
+
+export const createInvoice = async (code: string, d: InvoiceInput) =>
+  (await api.post(`/projects/${code}/invoices`, d)).data as Invoice
+
+export const updateInvoice = async (id: number, d: InvoiceInput) =>
+  (await api.put(`/invoices/${id}`, d)).data as Invoice
+
+export const deleteInvoice = async (id: number) => {
+  await api.delete(`/invoices/${id}`)
+}
 
 // ------------------------------------------------------------
 // Project equipment and material registers

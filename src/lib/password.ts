@@ -7,3 +7,8 @@ export const checks = (pw: string, email = ''): [string, boolean][] => {
   return [['At least 12 characters', pw.length >= 12], ['A lowercase letter', /[a-z]/.test(pw)], ['An uppercase letter', /[A-Z]/.test(pw)], ['A number', /\d/.test(pw)], ['A symbol such as ! @ # ?', /[^A-Za-z0-9]/.test(pw)],
     ['No character repeated 3 times in a row', !/(.)\1{2,}/i.test(pw) && !/^(.{3,}?)\1+$/.test(pw)], ['No common words like "password" or "admin"', !WORDS.some(w => low.includes(w) || plain.includes(w))], ['Does not contain your email name', !(local.length >= 4 && low.includes(local))]]
 }
+/** Returns the first failing rule as a string, or empty string if the password is valid. */
+export const checkPassword = (pw: string, email = ''): string => {
+  const failing = checks(pw, email).find(([, ok]) => !ok)
+  return failing ? failing[0] : ''
+}

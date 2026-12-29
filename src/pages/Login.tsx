@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { Eye, EyeOff, Lock, Mail, ArrowRight, HardHat } from 'lucide-react'
 import { errMsg } from '../lib/api'
 import { getToken } from '../lib/auth'
@@ -120,7 +120,7 @@ export default function Login() {
           </button>
 
           <p className="mt-6 text-center text-xs text-slate-500">
-            Forgot your password? Contact your system administrator.
+            <Link to="/forgot-password" className="text-[#176e63] hover:underline">Forgot your password?</Link>
           </p>
         </form>
 

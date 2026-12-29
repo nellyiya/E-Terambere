@@ -376,9 +376,9 @@ export default function Dashboard() {
               color={ORANGE}
             />
             <Ring
-              value={0}
+              value={clamp(k.avgInvoicing)}
               label="Invoicing progress"
-              sub="Average invoiced vs contract value"
+              sub="Average invoiced vs reported work value"
               color="#3b82f6"
             />
           </div>

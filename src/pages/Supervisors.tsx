@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { Link, useSearchParams } from 'react-router-dom'
 import { FolderKanban, LayoutGrid, List, Plus, UserCheck, UserX, Users } from 'lucide-react'
 import StatStrip from '../components/StatStrip'
-import { SupervisorDelete, SupervisorDialog } from '../components/SupervisorDialogs'
+import { ResendInviteButton, SupervisorDelete, SupervisorDialog } from '../components/SupervisorDialogs'
 import { errMsg } from '../lib/api'
 import { listSupervisors, setSupervisorActive, type Supervisor } from '../services/supervisorsApi'
 
@@ -54,7 +54,9 @@ export default function Supervisors() {
 
   const Actions = ({ s }: { s: Supervisor }) => (<span className="space-x-3 text-xs">
     <button onClick={() => setDlg({ kind: 'edit', s })} className="text-brand">Edit</button>
-    <button disabled={toggle.isPending} onClick={() => toggle.mutate({ id: s.id, active: !s.active })} className="text-brand disabled:opacity-50">{s.active ? 'Deactivate' : 'Activate'}</button>
+    {s.status === 'pending'
+      ? <ResendInviteButton supervisor={s} />
+      : <button disabled={toggle.isPending} onClick={() => toggle.mutate({ id: s.id, active: !s.active })} className="text-brand disabled:opacity-50">{s.active ? 'Deactivate' : 'Activate'}</button>}
     <button onClick={() => setDlg({ kind: 'delete', s })} className="text-red-700">Delete</button></span>)
 
   return (<div className="space-y-6">

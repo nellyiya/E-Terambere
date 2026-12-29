@@ -12,7 +12,7 @@ from .auth import admin_only
 from .db import get_db
 from .costing import APPROVED, CATEGORIES, cost_events, period_args, require_approved_report, totals_by_project
 from .security import hash_password, now, password_problems, verify_password
-from .models import AdminSettings, AdminUser, AuditLog, AuthToken, BoqBill, BoqItem, BoqSection, BoqSubsection, BoqVerifiedProgress, CostEntry, Project, ProjectSupervisor, Report, ReportActivity, ReportEquipment, ReportEvent, ReportMaterial, ReportPhoto, ReportWork, ReportWorkVerification, ReportWorker, Site, Supervisor, WorkerCategory, ProjectRate, ProjectLaborCategory, EquipmentRegister, MaterialRegister, ProjectContractItem, ReportSubcontractWork
+from .models import AdminSettings, AdminUser, AuditLog, AuthToken, BoqBill, BoqItem, BoqSection, BoqSubsection, BoqVerifiedProgress, CostEntry, Invoice, InvoiceLine, Project, ProjectSupervisor, Report, ReportActivity, ReportEquipment, ReportEvent, ReportMaterial, ReportPhoto, ReportWork, ReportWorkVerification, ReportWorker, Site, Supervisor, WorkerCategory, ProjectRate, ProjectLaborCategory, EquipmentRegister, MaterialRegister, ProjectContractItem, ReportSubcontractWork
 from .email_service import send_invite
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(admin_only)])
@@ -1893,6 +1893,18 @@ def dashboard(db: Session = Depends(get_db)):
     by_cat: dict[str, int] = {}
     for _, _, cat, amt in cost_events(db, [p.id for p in projects]):
         by_cat[cat] = by_cat.get(cat, 0) + amt
+    # Average invoicing progress across projects (invoiced / reported work value)
+    from .models import Invoice as Inv, InvoiceLine as IL
+    inv_pcts = []
+    for p in projects:
+        inv_total = float(db.scalar(
+            select(func.coalesce(func.sum(IL.amount), 0))
+            .join(Inv, Inv.id == IL.invoice_id)
+            .where(Inv.project_id == p.id)
+        ) or 0)
+        earned = float(st[p.id]["earned"])
+        inv_pcts.append(round(inv_total * 100 / earned, 1) if earned > 0 else 0.0)
+    avg_invoicing = round(sum(inv_pcts) / len(inv_pcts), 1) if inv_pcts else 0.0
     return {"kpi": {"projects": len(projects), "active": sum(p.status == "Active" for p in projects), "completed": sum(p.status == "Completed" for p in projects),
                     "avg_progress": round(sum(progs) / len(progs)) if progs else 0, "avg_financial_progress": round(
     sum(
@@ -1900,6 +1912,7 @@ def dashboard(db: Session = Depends(get_db)):
         for p in projects
     ) / len(projects)
 ) if projects else 0,
+                    "avg_invoicing_progress": avg_invoicing,
                     "reports": db.scalar(select(func.count()).select_from(Report)) or 0,
                     "pending": db.scalar(select(func.count()).select_from(Report).where(Report.status == "Pending")) or 0, "cost": sum(by_cat.values()),
                     "supervisors": db.scalar(select(func.count()).select_from(Supervisor)) or 0, "active_supervisors": db.scalar(select(func.count()).select_from(Supervisor).where(Supervisor.active)) or 0},
@@ -2296,6 +2309,128 @@ def put_settings(body: SettingsIn, db: Session = Depends(get_db), admin: AdminUs
     r.notify_flagged, r.notify_new_report, r.notify_weekly = body.notify_flagged, body.notify_new_report, body.notify_weekly
     db.commit()
     return settings_out(r, admin.email)
+
+
+# ---------- invoices
+
+InvoiceStatus = Literal["Draft", "Submitted", "Paid"]
+
+
+class InvoiceLineIn(BaseModel):
+    description: str = Field(min_length=2, max_length=300)
+    unit: str = Field(min_length=1, max_length=20)
+    quantity: Decimal = Field(gt=0, le=10**9)
+    rate: Decimal = Field(gt=0, le=10**10)
+
+
+class InvoiceIn(BaseModel):
+    invoice_no: str = Field(min_length=1, max_length=80)
+    invoice_date: date
+    status: InvoiceStatus = "Draft"
+    notes: str | None = Field(default=None, max_length=2000)
+    lines: list[InvoiceLineIn] = []
+
+    @field_validator("invoice_no")
+    @classmethod
+    def strip_no(cls, v: str):
+        v = v.strip()
+        if not v:
+            raise ValueError("Invoice number is required.")
+        return v
+
+
+def invoice_line_out(line: InvoiceLine) -> dict:
+    return dict(
+        id=line.id,
+        description=line.description,
+        unit=line.unit,
+        quantity=plain(line.quantity),
+        rate=plain(line.rate),
+        amount=plain(line.amount),
+    )
+
+
+def invoice_out(inv: Invoice) -> dict:
+    total = sum(line.amount for line in inv.lines)
+    return dict(
+        id=inv.id,
+        invoice_no=inv.invoice_no,
+        invoice_date=inv.invoice_date,
+        status=inv.status,
+        notes=inv.notes,
+        total=plain(total),
+        lines=[invoice_line_out(l) for l in inv.lines],
+    )
+
+
+def find_invoice(db: Session, inv_id: int) -> Invoice:
+    inv = db.get(Invoice, inv_id)
+    if not inv:
+        raise HTTPException(404, "Invoice not found.")
+    return inv
+
+
+@router.get("/projects/{code}/invoices")
+def list_invoices(code: str, db: Session = Depends(get_db)):
+    p = find_project(db, code)
+    invs = db.scalars(
+        select(Invoice).where(Invoice.project_id == p.id).order_by(Invoice.invoice_date.desc(), Invoice.id.desc())
+    ).all()
+    return [invoice_out(inv) for inv in invs]
+
+
+@router.post("/projects/{code}/invoices", status_code=201)
+def create_invoice(code: str, body: InvoiceIn, db: Session = Depends(get_db)):
+    p = find_project(db, code)
+    inv = Invoice(
+        project_id=p.id,
+        invoice_no=body.invoice_no,
+        invoice_date=body.invoice_date,
+        status=body.status,
+        notes=(body.notes or "").strip() or None,
+    )
+    db.add(inv)
+    db.flush()
+    for line in body.lines:
+        db.add(InvoiceLine(
+            invoice_id=inv.id,
+            description=line.description.strip(),
+            unit=line.unit.strip(),
+            quantity=line.quantity,
+            rate=line.rate,
+            amount=line.quantity * line.rate,
+        ))
+    db.commit()
+    db.refresh(inv)
+    return invoice_out(inv)
+
+
+@router.put("/invoices/{inv_id}")
+def update_invoice(inv_id: int, body: InvoiceIn, db: Session = Depends(get_db)):
+    inv = find_invoice(db, inv_id)
+    inv.invoice_no = body.invoice_no
+    inv.invoice_date = body.invoice_date
+    inv.status = body.status
+    inv.notes = (body.notes or "").strip() or None
+    db.execute(delete(InvoiceLine).where(InvoiceLine.invoice_id == inv.id))
+    for line in body.lines:
+        db.add(InvoiceLine(
+            invoice_id=inv.id,
+            description=line.description.strip(),
+            unit=line.unit.strip(),
+            quantity=line.quantity,
+            rate=line.rate,
+            amount=line.quantity * line.rate,
+        ))
+    db.commit()
+    db.refresh(inv)
+    return invoice_out(inv)
+
+
+@router.delete("/invoices/{inv_id}", status_code=204)
+def delete_invoice(inv_id: int, db: Session = Depends(get_db)):
+    db.delete(find_invoice(db, inv_id))
+    db.commit()
 
 
 
