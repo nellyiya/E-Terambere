@@ -379,7 +379,7 @@ export default function Dashboard() {
               value={0}
               label="Invoicing progress"
               sub="Average invoiced vs contract value"
-              color="#8b5cf6"
+              color="#3b82f6"
             />
           </div>
         </Panel>
