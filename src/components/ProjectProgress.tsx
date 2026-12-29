@@ -1,4 +1,4 @@
-﻿import { useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { num } from './GroupTable'
 import { tip } from './ui'
@@ -32,7 +32,7 @@ export default function ProjectProgress({ id }: { id: string }) {
   const boq = useQuery({ queryKey: ['boq-full', id], queryFn: () => listBoqItems(id) })
 
   if (q.error) return <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">{errMsg(q.error)} <button onClick={() => q.refetch()} className="underline">Try again</button></div>
-  if (q.isLoading || !q.data) return <p className="text-sm text-slate-500">Loading progressâ€¦</p>
+  if (q.isLoading || !q.data) return <p className="text-sm text-slate-500">Loading progress…</p>
 
   const d = q.data
   const t = d.timeline
@@ -42,12 +42,12 @@ export default function ProjectProgress({ id }: { id: string }) {
   return (
     <div className="space-y-8">
 
-      {/* â”€â”€ Financial Progress â”€â”€ */}
+      {/* ── Financial Progress ── */}
       <section className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="font-semibold">Financial Progress</h2>
-            <p className="mt-0.5 text-xs text-slate-500">(Total Recorded Costs Ã· Total Project Budget) Ã— 100</p>
+            <p className="mt-0.5 text-xs text-slate-500">(Total Recorded Costs ÷ Total Project Budget) × 100</p>
           </div>
           <span className={`text-3xl font-bold tnum ${fin.pct > 100 ? 'text-red-600' : 'text-brand'}`}>{fin.pct}%</span>
         </div>
@@ -61,19 +61,33 @@ export default function ProjectProgress({ id }: { id: string }) {
         {fin.pct > 80 && fin.pct <= 100 && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-700">Over 80% of the budget has been consumed.</p>}
       </section>
 
-      {/* â”€â”€ Physical Progress â”€â”€ */}
+      {/* ── Invoicing Progress ── */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="font-semibold">Invoicing Progress</h2>
+            <p className="mt-0.5 text-xs text-slate-500">(Total Invoiced ÷ Contract Value) × 100</p>
+          </div>
+          <span className="text-3xl font-bold tnum text-slate-400">—</span>
+        </div>
+        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-500">
+          No invoices recorded yet. Invoicing progress will appear here once invoices are added.
+        </div>
+      </section>
+
+      {/* ── Contract Time Progress ── */}
       <section className="space-y-4">
         <div>
-          <h2 className="font-semibold">Physical Progress</h2>
+          <h2 className="font-semibold">Contract Time Progress</h2>
           <p className="mt-0.5 text-xs text-slate-500">Admin-verified construction work from manual BOQ verification and approved report verification, valued at BOQ rates, as a share of the contract value ({rwf(d.contract_value)}).</p>
         </div>
         <div className="grid grid-cols-4 gap-4">
-          {([['Physical progress', `${d.physical.pct}%`], ['Approved reports', String(d.reports.Approved)], ['Waiting for review', String(d.reports.Pending)], ['Returned for correction', String(d.reports.Returned)]] as [string, string][]).map(([l, v]) => (
+          {([['Contract time progress', `${d.physical.pct}%`], ['Approved reports', String(d.reports.Approved)], ['Waiting for review', String(d.reports.Pending)], ['Returned for correction', String(d.reports.Returned)]] as [string, string][]).map(([l, v]) => (
             <StatCard key={l} label={l} value={v} />
           ))}
         </div>
         {!t.length
-          ? <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-slate-500">No verified work yet. Physical progress appears here once construction quantities have been verified by the Admin.</div>
+          ? <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-slate-500">No verified work yet. Contract time progress appears here once construction quantities have been verified by the Admin.</div>
           : <>
             <div className="card-shadow rounded-2xl border border-slate-200 bg-white p-5">
               <h3 className="mb-3 text-sm font-semibold">Progress over time</h3>
@@ -109,7 +123,7 @@ export default function ProjectProgress({ id }: { id: string }) {
           </>}
       </section>
 
-      {/* â”€â”€ Work by BOQ item â”€â”€ */}
+      {/* ── Work by BOQ item ── */}
       {boq.data && boq.data.length > 0 && (
         <section className="space-y-3">
           <h2 className="font-semibold">Work completed by BOQ item</h2>
@@ -123,7 +137,7 @@ export default function ProjectProgress({ id }: { id: string }) {
                   <td className="px-4 py-3">{b.itemNo}</td>
                   <td className="px-4 py-3">{b.description}</td>
                   <td className="px-4 py-3">{b.unit}</td>
-                  <td className="px-4 py-3">{b.quantity != null ? formatDecimal(b.quantity) : 'â€“'}</td>
+                  <td className="px-4 py-3">{b.quantity != null ? formatDecimal(b.quantity) : '—'}</td>
                   <td className="px-4 py-3 tnum">{formatDecimal(b.verifiedQuantity)}</td>
                   <td className="px-4 py-3">
                     {b.quantity
@@ -131,7 +145,7 @@ export default function ProjectProgress({ id }: { id: string }) {
                           <div className="h-2 w-24 rounded bg-slate-100"><div className="h-2 rounded bg-brand" style={{ width: `${Math.min(100, (Number(b.verifiedQuantity) / Number(b.quantity)) * 100)}%` }} /></div>
                           {Math.min(100, Math.round((Number(b.verifiedQuantity) / Number(b.quantity)) * 100))}%
                         </div>
-                      : 'â€“'}
+                      : '—'}
                   </td>
                 </tr>
               ))}
@@ -142,5 +156,3 @@ export default function ProjectProgress({ id }: { id: string }) {
     </div>
   )
 }
-
-
