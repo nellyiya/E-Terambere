@@ -232,7 +232,7 @@ function InvoiceDialog({
 
 export default function ProjectInvoices({ id }: { id: string }) {
   const qc = useQueryClient()
-  const [dlg, setDlg] = useState<'new' | Invoice | null>(null)
+  const [dlg, setDlg] = useState<{ kind: 'new' } | { kind: 'edit'; invoice: Invoice } | null>(null)
   const [expanded, setExpanded] = useState<number | null>(null)
   const [deleting, setDeleting] = useState<Invoice | null>(null)
 
@@ -258,7 +258,7 @@ export default function ProjectInvoices({ id }: { id: string }) {
           <p className="mt-1 text-sm text-slate-500">Client invoices raised for this project.</p>
         </div>
         <button
-          onClick={() => setDlg('new')}
+          onClick={() => setDlg({ kind: 'new' })}
           className="flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white"
         >
           <Plus size={16} /> New Invoice
@@ -317,7 +317,7 @@ export default function ProjectInvoices({ id }: { id: string }) {
                   <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${statusColor[inv.status]}`}>{inv.status}</span>
                   <p className="font-semibold tnum">{rwf(parseFloat(inv.total))}</p>
                   <div className="flex gap-2">
-                    <button onClick={() => setDlg(inv)} className="text-xs text-brand hover:underline">Edit</button>
+                    <button onClick={() => setDlg({ kind: 'edit', invoice: inv })} className="text-xs text-brand hover:underline">Edit</button>
                     <button onClick={() => { del.reset(); setDeleting(inv) }} className="text-xs text-red-600 hover:underline">Delete</button>
                   </div>
                 </div>
@@ -364,10 +364,10 @@ export default function ProjectInvoices({ id }: { id: string }) {
         </div>
       )}
 
-      {(dlg === 'new' || (dlg && dlg !== 'new')) && (
+      {dlg && (
         <InvoiceDialog
           code={id}
-          invoice={dlg !== 'new' ? dlg as Invoice : undefined}
+          invoice={dlg.kind === 'edit' ? dlg.invoice : undefined}
           onClose={() => setDlg(null)}
         />
       )}
