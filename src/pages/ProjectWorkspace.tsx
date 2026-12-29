@@ -4,7 +4,6 @@ import { NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { FolderKanban } from 'lucide-react'
 import AddProjectDialog from '../components/AddProjectDialog'
 import ConfirmDialog from '../components/ConfirmDialog'
-import ProjectInvoices from '../components/ProjectInvoices'
 import ProjectBoq from '../components/ProjectBoq'
 import ProjectOverview from '../components/ProjectOverview'
 import ProjectOtherCosts from '../components/ProjectOtherCosts'
@@ -28,7 +27,7 @@ export default function ProjectWorkspace() {
   const isMgmt = pathname.startsWith('/project-management')
   const tabs = isMgmt ? mgmtTabs : [['progress', 'Progress'] as [string, string]]
   const body = ({ 'daily-reports': isMgmt ? <ProjectReports id={p.id} /> : undefined, boq: isMgmt ? <ProjectBoq id={p.id} /> : undefined, equipment: isMgmt ? <ProjectEquipment id={p.id} /> : undefined, 'casual-labour': isMgmt ? <ProjectLabour id={p.id} /> : undefined, 'material-costs': isMgmt ? <ProjectMaterials id={p.id} /> : undefined,
-    'other-costs': isMgmt ? <ProjectOtherCosts id={p.id} /> : undefined, subcontractors: isMgmt ? <ProjectSubcontractors id={p.id} /> : undefined, invoices: isMgmt ? <ProjectInvoices id={p.id} /> : undefined, progress: <ProjectProgress id={p.id} /> }[tab] ?? <ProjectOverview p={p} base={base} search={search} />)
+    'other-costs': isMgmt ? <ProjectOtherCosts id={p.id} /> : undefined, subcontractors: isMgmt ? <ProjectSubcontractors id={p.id} /> : undefined, progress: <ProjectProgress id={p.id} /> }[tab] ?? <ProjectOverview p={p} base={base} search={search} />)
   return (<div className="space-y-6">
     <div>
       <div className="flex flex-wrap items-start justify-between gap-4">

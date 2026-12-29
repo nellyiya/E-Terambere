@@ -1,7 +1,8 @@
 import { useQuery, keepPreviousData } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
+import ProjectInvoices from '../components/ProjectInvoices'
 import { errMsg } from '../lib/api'
-import { listProjects } from '../services/projectsApi'
+import { getProject, listProjects } from '../services/projectsApi'
 import { badge, dot } from './Projects'
 
 export default function Invoices() {
@@ -10,6 +11,19 @@ export default function Invoices() {
   const set = (k: string, v: string) => { const n = new URLSearchParams(sp); v ? n.set(k, v) : n.delete(k); if (k !== 'page') n.delete('page'); setSp(n) }
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ['projects', q], queryFn: () => listProjects(q), placeholderData: keepPreviousData })
   const pages = data ? Math.max(1, Math.ceil(data.total / q.pageSize)) : 1
+  const projectId = sp.get('project') ?? ''
+  const { data: project } = useQuery({ queryKey: ['project', projectId], queryFn: () => getProject(projectId), enabled: !!projectId })
+  const link = (id: string) => { const n = new URLSearchParams(sp); id ? n.set('project', id) : n.delete('project'); return `?${n}` }
+
+  if (projectId) return (
+    <div className="space-y-6">
+      <div>
+        <Link to={link('')} className="text-sm text-brand">← All projects</Link>
+        <h1 className="mt-2 text-xl font-semibold">{project?.name ?? projectId}</h1>
+      </div>
+      <ProjectInvoices key={projectId} id={projectId} />
+    </div>
+  )
 
   return (
     <div className="space-y-6">
@@ -45,7 +59,7 @@ export default function Invoices() {
               {data.rows.map(p => (
                 <Link
                   key={p.id}
-                  to={`/project-management/${p.id}/invoices`}
+                  to={link(p.id)}
                   className="rounded-2xl border border-slate-200 bg-white p-5 transition hover:-translate-y-0.5 hover:shadow-md"
                 >
                   <div className="flex items-start justify-between gap-3">
