@@ -172,8 +172,6 @@ def stats(db: Session, ids: list[int]) -> dict[int, dict]:
             str(report_verified_qty.get(item_id) or 0)
         )
         qty = max(reported, verified)
-        if boq_qty is not None:
-            qty = min(qty, Decimal(str(boq_qty)))  # never earn more than the contract quantity
         earned[pid] += qty * Decimal(str(rate or 0))
     reports = q(select(Report.project_id, func.count()).where(Report.project_id.in_(ids)).group_by(Report.project_id))
     approved = q(select(Report.project_id, func.count()).where(Report.project_id.in_(ids), Report.status == APPROVED).group_by(Report.project_id))
@@ -218,8 +216,6 @@ def earned_as_of(db: Session, pid: int, as_of: date | None) -> Decimal:
         reported = Decimal(str(reported_qty.get(item_id) or 0))
         verified = Decimal(str(manual_qty.get(item_id) or 0)) + Decimal(str(report_ver_qty.get(item_id) or 0))
         qty = max(reported, verified)
-        if boq_qty is not None:
-            qty = min(qty, Decimal(str(boq_qty)))
         total += qty * Decimal(str(rate or 0))
     return total
 
@@ -891,15 +887,6 @@ def verify_boq_progress(
     current_verified = boq_verified_total(db, bid)
     new_total = current_verified + body.verified_quantity
 
-    if item.quantity is not None:
-        contract_quantity = Decimal(str(item.quantity))
-        if new_total > contract_quantity:
-            remaining = max(Decimal("0"), contract_quantity - current_verified)
-            raise HTTPException(
-                422,
-                f"Verified quantity exceeds the contract quantity. Remaining quantity: {remaining:g} {item.unit}.",
-            )
-
     record = BoqVerifiedProgress(
         boq_item_id=bid,
         verified_quantity=body.verified_quantity,
@@ -963,15 +950,6 @@ def verify_report_work(
     item = find_boq(db, work.boq_item_id)
     current_boq_verified = boq_verified_total(db, item.id)
     new_boq_total = current_boq_verified + body.verified_quantity
-
-    if item.quantity is not None:
-        contract_quantity = Decimal(str(item.quantity))
-        if new_boq_total > contract_quantity:
-            remaining = max(Decimal("0"), contract_quantity - current_boq_verified)
-            raise HTTPException(
-                422,
-                f"Verified quantity exceeds the BOQ contract quantity. Remaining: {remaining:g} {item.unit}.",
-            )
 
     record = ReportWorkVerification(
         report_work_id=work.id,
@@ -1495,36 +1473,13 @@ def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn,
             daily_wage=official_rate,
             labor_category_id=category_id,
         ))
-    # Reported quantities must never exceed the BOQ quantity (counting other
-    # Pending/Approved reports of the same project). Lump-sum items (quantity 1)
-    # must be reported as the fraction completed, e.g. 0.25 for 25%.
     for w in body.work:
         boq_item = db.get(BoqItem, w.boq_item_id)
         if not boq_item or boq_item.project_id != p.id:
             raise HTTPException(400, "A BOQ work line does not belong to this project.")
         if boq_item.quantity is None:
             continue
-        already = db.scalar(
-            select(func.coalesce(func.sum(ReportWork.quantity), 0))
-            .join(Report, Report.id == ReportWork.report_id)
-            .where(
-                ReportWork.boq_item_id == boq_item.id,
-                Report.project_id == p.id,
-                Report.id != rep.id,
-                Report.status.in_(["Pending", APPROVED]),
-            )
-        ) or 0
-        remaining = max(Decimal("0"), Decimal(str(boq_item.quantity)) - Decimal(str(already)))
-        if Decimal(str(w.quantity)) > remaining:
-            raise HTTPException(
-                422,
-                f"BOQ item {boq_item.item_no} ({boq_item.description}): only {remaining:g} {boq_item.unit} remaining. "
-                "For lump-sum items enter the fraction completed (e.g. 0.25 for 25%).",
-            )
 
-    # Subcontracted work: the total reported for a contract item (other
-    # Pending/Approved reports plus this one) must not exceed its contract quantity.
-    # Lump-sum items (quantity 1) are reported as the fraction completed.
     this_report_sub: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
     for s_line in body.subcontract_work:
         this_report_sub[s_line.contract_item_id] += Decimal(str(s_line.quantity))
@@ -1534,23 +1489,6 @@ def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn,
             raise HTTPException(400, "A subcontracted item does not belong to this project.")
         if contract_item.quantity is None:
             continue
-        already_sub = db.scalar(
-            select(func.coalesce(func.sum(ReportSubcontractWork.quantity), 0))
-            .join(Report, Report.id == ReportSubcontractWork.report_id)
-            .where(
-                ReportSubcontractWork.contract_item_id == contract_item.id,
-                Report.project_id == p.id,
-                Report.id != rep.id,
-                Report.status.in_(["Pending", APPROVED]),
-            )
-        ) or 0
-        sub_remaining = max(Decimal("0"), Decimal(str(contract_item.quantity)) - Decimal(str(already_sub)))
-        if this_qty > sub_remaining:
-            raise HTTPException(
-                422,
-                f"Subcontracted item {contract_item.item_no} ({contract_item.description}): only {sub_remaining:g} {contract_item.unit} remaining. "
-                "For lump-sum items enter the fraction completed (e.g. 0.25 for 25%).",
-            )
 
     existing_work = db.scalars(
         select(ReportWork).where(ReportWork.report_id == rep.id)
