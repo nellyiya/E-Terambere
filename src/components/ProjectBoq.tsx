@@ -1,14 +1,12 @@
 ﻿
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, X, ShieldCheck, Trash2 } from 'lucide-react'
+import { Plus, X, Trash2 } from 'lucide-react'
 import { errMsg } from '../lib/api'
 import {
   decimalAdd,
   decimalCompare,
-  decimalMaxZero,
   decimalMultiply,
-  decimalSubtract,
   formatDecimal,
 } from '../lib/decimal'
 import {
@@ -24,7 +22,6 @@ import {
   listBoqItems,
   listBoqSections,
   updateBoqItem,
-  verifyBoqProgress,
   type BoqItem,
   type BoqSection,
   type BoqInput,
@@ -52,7 +49,6 @@ type ItemDialog =
   | { kind: 'add' }
   | { kind: 'edit'; item: BoqItem }
   | { kind: 'delete'; item: BoqItem }
-  | { kind: 'verify'; item: BoqItem }
   | null
 
 
@@ -527,176 +523,6 @@ function StructureDialog({
 }
 
 
-/* ------------------------- VERIFICATION FORM ------------------------- */
-
-function VerifyDialog({
-  id,
-  item,
-  onClose,
-}: {
-  id: string
-  item: BoqItem
-  onClose: () => void
-}) {
-  const qc = useQueryClient()
-
-  const [quantity, setQuantity] = useState('')
-
-  const [verificationDate, setVerificationDate] = useState(
-    new Date().toLocaleDateString('en-CA'),
-  )
-
-  const [notes, setNotes] = useState('')
-
-  const amountValid = /^\d+(?:\.\d+)?$/.test(quantity.trim())
-  const totalVerified = decimalAdd(item.verifiedQuantity, quantity || '0')
-
-  const invalid =
-    !amountValid ||
-    decimalCompare(quantity || '0', '0') <= 0 ||
-    !verificationDate ||
-    (item.quantity != null &&
-      decimalCompare(totalVerified, item.quantity) > 0)
-
-  const mutation = useMutation({
-    mutationFn: () =>
-      verifyBoqProgress(item.id, {
-        verified_quantity: quantity,
-        verification_date: verificationDate,
-        notes: notes.trim() || null,
-      }),
-
-    onSuccess: () => {
-      refreshBoq(qc, id)
-      onClose()
-    },
-  })
-
-  return (
-    <div
-      className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Verify physical progress"
-    >
-      <form
-        onSubmit={e => {
-          e.preventDefault()
-          if (!invalid) mutation.mutate()
-        }}
-        className="w-full max-w-lg space-y-4 rounded-2xl bg-white p-6 shadow-xl"
-      >
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Verify physical progress</h2>
-
-          <button type="button" onClick={onClose} aria-label="Close">
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className="rounded-xl bg-slate-50 p-4">
-          <p className="font-medium">{item.description}</p>
-
-          <p className="mt-1 text-xs text-slate-500">
-            Item {item.itemNo} - {item.unit}
-          </p>
-
-          <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
-            <div>
-              <p className="text-slate-500">Reported quantity</p>
-              <p className="font-semibold">{fmt(item.quantityDone)}</p>
-            </div>
-
-            <div>
-              <p className="text-slate-500">Already verified</p>
-              <p className="font-semibold">{fmt(item.verifiedQuantity)}</p>
-            </div>
-          </div>
-        </div>
-
-        <label className="block text-sm">
-          Newly verified quantity ({item.unit})
-          <input
-            type="number"
-            min="0.01"
-            step="any"
-            required
-            value={quantity}
-            onChange={e => setQuantity(e.target.value)}
-            className={cls}
-            placeholder="Enter quantity physically checked"
-          />
-        </label>
-
-        {item.quantity != null && (
-          <p className="text-xs text-slate-500">
-            Contract quantity: {fmt(item.quantity)} {item.unit}.
-            Remaining quantity available for verification:{' '}
-            {fmt(decimalMaxZero(decimalSubtract(item.quantity, item.verifiedQuantity)))}{' '}
-            {item.unit}.
-          </p>
-        )}
-
-        {item.quantity != null &&
-          decimalCompare(totalVerified, item.quantity) > 0 &&
-          amountValid &&
-          decimalCompare(quantity, '0') > 0 && (
-            <p className="text-xs text-red-600">
-              The total verified quantity cannot exceed the contract quantity.
-            </p>
-          )}
-
-        <label className="block text-sm">
-          Verification date
-          <input
-            type="date"
-            required
-            max={new Date().toLocaleDateString('en-CA')}
-            value={verificationDate}
-            onChange={e => setVerificationDate(e.target.value)}
-            className={cls}
-          />
-        </label>
-
-        <label className="block text-sm">
-          Verification notes (optional)
-          <textarea
-            rows={3}
-            value={notes}
-            onChange={e => setNotes(e.target.value)}
-            placeholder="Record observations or inspection details..."
-            className={cls}
-          />
-        </label>
-
-        {mutation.error && (
-          <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">
-            {errMsg(mutation.error)}
-          </p>
-        )}
-
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border px-4 py-2 text-sm"
-          >
-            Cancel
-          </button>
-
-          <button
-            disabled={mutation.isPending || invalid}
-            className="flex items-center gap-2 rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
-          >
-            <ShieldCheck size={16} />
-            {mutation.isPending ? 'Saving...' : 'Confirm verification'}
-          </button>
-        </div>
-      </form>
-    </div>
-  )
-}
-
 
 // ------------------------- COMPLETE BOQ CREATION -------------------------
 
@@ -770,11 +596,6 @@ const itemsQuery = useQuery({
     '0',
   )
 
-  const totalVerified = items.reduce(
-    (sum, item) => decimalAdd(sum, item.verifiedAmount),
-    '0',
-  )
-
   const renderBoqItemRow = (item: BoqItem) => (
     <tr key={item.id} className="border-t border-slate-100">
       <td className="px-3 py-3 font-medium text-slate-700">{item.itemNo}</td>
@@ -784,7 +605,6 @@ const itemsQuery = useQuery({
       <td className="px-3 py-3 text-right">{fmtMoney(item.rate)}</td>
       <td className="px-3 py-3 text-right font-medium">{fmtMoney(item.quantity != null ? decimalMultiply(item.quantity, item.rate) : '0')}</td>
       <td className="whitespace-nowrap px-3 py-3 text-right">
-        <button onClick={() => setDlg({ kind: 'verify', item })} className="mr-3 text-xs font-medium text-emerald-700">Verify</button>
         <button onClick={() => setDlg({ kind: 'edit', item })} className="mr-3 text-xs text-brand">Edit</button>
         <button onClick={() => { deleteMutation.reset(); setDlg({ kind: 'delete', item }) }} className="text-xs text-red-700">Delete</button>
       </td>
@@ -836,12 +656,6 @@ const itemsQuery = useQuery({
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Verified work value</p>
-          <p className="mt-1 text-lg font-semibold text-emerald-700">
-            {fmtMoney(totalVerified)} RWF
-          </p>
-        </div>
       </div>
 
 
@@ -853,7 +667,6 @@ const itemsQuery = useQuery({
             <h3 className="font-semibold">BOQ items</h3>
             <p className="mt-1 text-xs text-slate-500">
               Reported quantities come from approved supervisor reports.
-              Verified quantities are entered separately by the administrator.
             </p>
           </div>
 
@@ -1104,16 +917,6 @@ const itemsQuery = useQuery({
           id={id}
           item={dlg.kind === 'edit' ? dlg.item : undefined}
           sections={sections}
-          onClose={() => setDlg(null)}
-        />
-      )}
-
-      {/* Verify dialog */}
-
-      {dlg?.kind === 'verify' && (
-        <VerifyDialog
-          id={id}
-          item={dlg.item}
           onClose={() => setDlg(null)}
         />
       )}
