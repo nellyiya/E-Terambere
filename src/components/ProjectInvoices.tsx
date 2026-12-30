@@ -304,6 +304,24 @@ export default function ProjectInvoices({ id }: { id: string }) {
   const invoices = q.data ?? []
   const draft = invoices.find(i => i.status === 'Draft')
 
+  const [search, setSearch] = useState('')
+  const [status, setStatus] = useState<InvoiceStatus | ''>('')
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
+  const [sort, setSort] = useState('newest')
+  const filtered = !!(search.trim() || status || from || to)
+  const clear = () => { setSearch(''); setStatus(''); setFrom(''); setTo('') }
+  // The server sends newest first.
+  const shown = invoices.filter(i =>
+    i.invoice_no.toLowerCase().includes(search.trim().toLowerCase())
+    && (!status || i.status === status)
+    && (!from || i.invoice_date >= from)
+    && (!to || i.invoice_date <= to))
+  if (sort === 'oldest') shown.reverse()
+  if (sort === 'high') shown.sort((a, b) => n(b.total) - n(a.total))
+  if (sort === 'low') shown.sort((a, b) => n(a.total) - n(b.total))
+  const field = 'mt-1 block rounded-full border border-slate-200 bg-white px-4 py-2 text-sm text-slate-800 outline-none focus:border-brand'
+
   const paid = useMutation({
     mutationFn: (inv: Invoice) => markInvoicePaid(inv.id),
     onSuccess: () => {
@@ -322,7 +340,7 @@ export default function ProjectInvoices({ id }: { id: string }) {
     },
   })
 
-  const totalInvoiced = invoices.reduce((sum, inv) => sum + parseFloat(inv.total), 0)
+  const totalInvoiced = shown.reduce((sum, inv) => sum + (inv.status === 'Draft' ? 0 : n(inv.total)), 0)
 
   return (
     <div className="space-y-5">
@@ -341,12 +359,43 @@ export default function ProjectInvoices({ id }: { id: string }) {
         </button>
       </div>
 
+      {invoices.length > 0 && (
+        <div className="flex flex-wrap items-end gap-4 text-sm text-slate-500">
+          <label>Invoice No.
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search…" className={`${field} w-44`} />
+          </label>
+          <label>From
+            <input type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)} className={field} />
+          </label>
+          <label>To
+            <input type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} className={field} />
+          </label>
+          <label>Status
+            <select value={status} onChange={e => setStatus(e.target.value as InvoiceStatus | '')} className={field}>
+              <option value="">All</option>
+              <option value="Draft">Draft</option>
+              <option value="Submitted">Submitted</option>
+              <option value="Paid">Paid</option>
+            </select>
+          </label>
+          <label>Sort order
+            <select value={sort} onChange={e => setSort(e.target.value)} className={field}>
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="high">Highest amount</option>
+              <option value="low">Lowest amount</option>
+            </select>
+          </label>
+          {filtered && <button type="button" onClick={clear} className="pb-2 text-brand hover:underline">Clear filters</button>}
+        </div>
+      )}
+
       {/* Summary */}
       {invoices.length > 0 && (
         <div className="grid grid-cols-3 gap-3">
           {(['Draft', 'Submitted', 'Paid'] as InvoiceStatus[]).map(s => {
-            const count = invoices.filter(i => i.status === s).length
-            const amt = invoices.filter(i => i.status === s).reduce((sum, i) => sum + parseFloat(i.total), 0)
+            const count = shown.filter(i => i.status === s).length
+            const amt = shown.filter(i => i.status === s).reduce((sum, i) => sum + parseFloat(i.total), 0)
             return (
               <div key={s} className="rounded-xl border border-slate-200 bg-white p-4">
                 <p className="text-xs text-slate-500">{s}</p>
@@ -375,7 +424,8 @@ export default function ProjectInvoices({ id }: { id: string }) {
         </div>
       ) : (
         <div className="space-y-3">
-          {invoices.map(inv => (
+          {!shown.length && <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-slate-500">No invoices match these filters.</p>}
+          {shown.map(inv => (
             <div key={inv.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
               <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
                 <div className="flex items-center gap-4">
@@ -421,7 +471,7 @@ export default function ProjectInvoices({ id }: { id: string }) {
           ))}
 
           <div className="rounded-xl border border-slate-200 bg-slate-50 px-5 py-3 text-right">
-            <span className="text-sm text-slate-500">Total invoiced: </span>
+            <span className="text-sm text-slate-500">{filtered ? `Total invoiced (${shown.length} of ${invoices.length} shown): ` : 'Total invoiced: '}</span>
             <span className="font-semibold tnum">{rwf(totalInvoiced)}</span>
           </div>
         </div>
