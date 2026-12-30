@@ -55,6 +55,7 @@ export default function ProjectOverview({ p, base, search }: { p: Project; base:
         <div className="space-y-5">
           <Bar label="Physical" v={num0(p.progress)} />
           <Bar label="Financial" v={num0(p.financialProgress)} />
+          <Bar label="Invoicing" v={num0(p.invoicingProgress)} />
         </div>
       </Card>
       <Card title="Details" className="lg:col-span-2">
