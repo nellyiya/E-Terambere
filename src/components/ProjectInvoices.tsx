@@ -213,7 +213,7 @@ function InvoiceDialog({
       <form
         noValidate
         onSubmit={e => { e.preventDefault(); setTouched(true); if (canSave) m.mutate() }}
-        className="w-full min-w-0 max-w-[96vw] space-y-5 rounded-2xl bg-white p-6 shadow-xl my-4"
+        className="w-full min-w-0 max-w-[96vw] space-y-5 rounded-2xl border-2 border-brand bg-white p-6 shadow-xl my-4"
       >
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">{invoice ? 'Edit invoice' : 'New invoice'}</h2>
