@@ -19,7 +19,7 @@ export default function Invoices() {
     <div className="space-y-6">
       <div>
         <Link to={link('')} className="text-sm text-brand">← All projects</Link>
-        <h1 className="mt-2 text-xl font-semibold">{project?.name ?? projectId}</h1>
+        <h1 className="mt-2 text-xl font-semibold capitalize">{project?.name.toLowerCase() ?? projectId}</h1>
       </div>
       <ProjectInvoices key={projectId} id={projectId} />
     </div>

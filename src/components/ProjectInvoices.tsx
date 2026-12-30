@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, X, Trash2, ChevronDown, ChevronUp } from 'lucide-react'
+import { Plus, X, Trash2, ChevronDown, ChevronUp, Search } from 'lucide-react'
 import { errMsg } from '../lib/api'
 import { formatDecimal } from '../lib/decimal'
 import { dmy } from '../lib/period'
@@ -312,15 +312,15 @@ export default function ProjectInvoices({ id }: { id: string }) {
   const filtered = !!(search.trim() || status || from || to)
   const clear = () => { setSearch(''); setStatus(''); setFrom(''); setTo('') }
   // The server sends newest first.
-  const shown = invoices.filter(i =>
+  const matching = invoices.filter(i =>
     i.invoice_no.toLowerCase().includes(search.trim().toLowerCase())
-    && (!status || i.status === status)
     && (!from || i.invoice_date >= from)
     && (!to || i.invoice_date <= to))
+  const shown = matching.filter(i => !status || i.status === status)
   if (sort === 'oldest') shown.reverse()
   if (sort === 'high') shown.sort((a, b) => n(b.total) - n(a.total))
   if (sort === 'low') shown.sort((a, b) => n(a.total) - n(b.total))
-  const field = 'mt-1 block rounded-full border border-slate-200 bg-white px-4 py-2 text-sm text-slate-800 outline-none focus:border-brand'
+  const field = 'rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-brand'
 
   const paid = useMutation({
     mutationFn: (inv: Invoice) => markInvoicePaid(inv.id),
@@ -360,51 +360,50 @@ export default function ProjectInvoices({ id }: { id: string }) {
       </div>
 
       {invoices.length > 0 && (
-        <div className="flex flex-wrap items-end gap-4 text-sm text-slate-500">
-          <label>Invoice No.
-            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search…" className={`${field} w-44`} />
-          </label>
-          <label>From
-            <input type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)} className={field} />
-          </label>
-          <label>To
-            <input type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} className={field} />
-          </label>
-          <label>Status
-            <select value={status} onChange={e => setStatus(e.target.value as InvoiceStatus | '')} className={field}>
-              <option value="">All</option>
-              <option value="Draft">Draft</option>
-              <option value="Submitted">Submitted</option>
-              <option value="Paid">Paid</option>
-            </select>
-          </label>
-          <label>Sort order
-            <select value={sort} onChange={e => setSort(e.target.value)} className={field}>
+        <>
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-500">
+            <div className="relative min-w-52 flex-1">
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input value={search} onChange={e => setSearch(e.target.value)} aria-label="Search by invoice number" placeholder="Search invoice number…" className={`${field} w-full pl-9`} />
+            </div>
+            <label className="flex items-center gap-2">From
+              <input type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)} className={field} />
+            </label>
+            <label className="flex items-center gap-2">To
+              <input type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} className={field} />
+            </label>
+            <select value={sort} onChange={e => setSort(e.target.value)} aria-label="Sort order" className={field}>
               <option value="newest">Newest first</option>
               <option value="oldest">Oldest first</option>
               <option value="high">Highest amount</option>
               <option value="low">Lowest amount</option>
             </select>
-          </label>
-          {filtered && <button type="button" onClick={clear} className="pb-2 text-brand hover:underline">Clear filters</button>}
-        </div>
-      )}
+            {filtered && <button type="button" onClick={clear} className="text-brand hover:underline">Clear filters</button>}
+          </div>
 
-      {/* Summary */}
-      {invoices.length > 0 && (
-        <div className="grid grid-cols-3 gap-3">
-          {(['Draft', 'Submitted', 'Paid'] as InvoiceStatus[]).map(s => {
-            const count = shown.filter(i => i.status === s).length
-            const amt = shown.filter(i => i.status === s).reduce((sum, i) => sum + parseFloat(i.total), 0)
-            return (
-              <div key={s} className="rounded-xl border border-slate-200 bg-white p-4">
-                <p className="text-xs text-slate-500">{s}</p>
-                <p className="mt-1 text-lg font-semibold">{count} invoice{count !== 1 ? 's' : ''}</p>
-                <p className="text-xs text-slate-400">{rwf(amt)}</p>
-              </div>
-            )
-          })}
-        </div>
+          {/* Summary: the status boxes also filter the list */}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {(['Draft', 'Submitted', 'Paid'] as InvoiceStatus[]).map(st => {
+              const list = matching.filter(i => i.status === st)
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  aria-pressed={status === st}
+                  onClick={() => setStatus(status === st ? '' : st)}
+                  className={`rounded-xl border bg-white px-4 py-3 text-left transition hover:border-brand ${status === st ? 'border-brand ring-2 ring-brand/30' : 'border-slate-200'}`}
+                >
+                  <p className="text-xs text-slate-500">{st} · {list.length}</p>
+                  <p className="mt-1 font-semibold tnum">{rwf(list.reduce((sum, i) => sum + n(i.total), 0))}</p>
+                </button>
+              )
+            })}
+            <div className="rounded-xl border border-brand/30 bg-brand/10 px-4 py-3">
+              <p className="text-xs text-slate-500">Total invoiced{filtered ? ` · ${shown.length} of ${invoices.length} shown` : ''}</p>
+              <p className="mt-1 font-semibold text-brand tnum">{rwf(totalInvoiced)}</p>
+            </div>
+          </div>
+        </>
       )}
 
       {draft && <p className="text-sm text-amber-700">Submit or delete draft {draft.invoice_no} before starting the next invoice.</p>}
@@ -444,7 +443,10 @@ export default function ProjectInvoices({ id }: { id: string }) {
 
                 <div className="flex items-center gap-4">
                   <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${statusColor[inv.status]}`}>{inv.status}</span>
-                  <p className="font-semibold tnum">{rwf(parseFloat(inv.total))}</p>
+                  <div className="text-right">
+                    <p className="font-semibold tnum">{rwf(parseFloat(inv.total))}</p>
+                    <p className="text-xs text-slate-500 tnum">{inv.status === 'Draft' ? 'Cumulative if submitted' : 'Cumulative'}: {rwf(n(inv.previous_total) + n(inv.total))}</p>
+                  </div>
                   <div className="flex gap-2">
                     {inv.status === 'Submitted' && <button disabled={paid.isPending} onClick={() => paid.mutate(inv)} className="text-xs text-emerald-700 hover:underline">Mark paid</button>}
                     {inv.latest && <button onClick={() => setDlg({ kind: 'edit', invoice: inv })} className="text-xs text-brand hover:underline">Edit</button>}
@@ -469,11 +471,6 @@ export default function ProjectInvoices({ id }: { id: string }) {
               )}
             </div>
           ))}
-
-          <div className="rounded-xl border border-slate-200 bg-slate-50 px-5 py-3 text-right">
-            <span className="text-sm text-slate-500">{filtered ? `Total invoiced (${shown.length} of ${invoices.length} shown): ` : 'Total invoiced: '}</span>
-            <span className="font-semibold tnum">{rwf(totalInvoiced)}</span>
-          </div>
         </div>
       )}
 
