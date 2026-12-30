@@ -255,7 +255,9 @@ def page_args(page: int = Query(1, ge=1), size: int = Query(12, ge=1, le=100)):
 @router.get("/filters")
 def filters(db: Session = Depends(get_db)):
     projects = db.scalars(select(Project).options(joinedload(Project.sites)).order_by(Project.code)).unique().all()
-    return {"projects": [{"id": p.code, "name": p.name, "sites": [s.name for s in p.sites]} for p in projects],
+    return {"projects": [{"id": p.code, "name": p.name, "sites": [s.name for s in p.sites],
+                          "supervisorIds": sorted({s.id for s in p.supervisors} | ({p.supervisor_id} if p.supervisor_id else set()))}
+                         for p in projects],
             "supervisors": [{"id": s.id, "name": s.name} for s in db.scalars(select(Supervisor).where(Supervisor.active).order_by(Supervisor.name))]}
 
 # ---------- projects
