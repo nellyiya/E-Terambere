@@ -17,11 +17,8 @@ export default function Invoices() {
 
   if (projectId) return (
     <div className="space-y-6">
-      <div>
-        <Link to={link('')} className="text-sm text-brand">← All projects</Link>
-        <h1 className="mt-2 text-xl font-semibold capitalize">{project?.name.toLowerCase() ?? projectId}</h1>
-      </div>
-      <ProjectInvoices key={projectId} id={projectId} />
+      <Link to={link('')} className="text-sm text-brand">← All projects</Link>
+      <ProjectInvoices key={projectId} id={projectId} name={project?.name ?? projectId} />
     </div>
   )
 
