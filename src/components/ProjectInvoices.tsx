@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, X, Trash2, ChevronDown, ChevronUp, Search, FileText, Send, CheckCircle2, Wallet } from 'lucide-react'
+import { Plus, X, Trash2, ChevronDown, ChevronUp } from 'lucide-react'
 import { errMsg } from '../lib/api'
 import { formatDecimal } from '../lib/decimal'
 import { dmy } from '../lib/period'
@@ -294,9 +294,7 @@ function InvoiceDialog({
   )
 }
 
-const GRADIENT = { background: 'linear-gradient(145deg, #2fae9d 0%, #1c8578 52%, #0f4a43 100%)' }
-
-export default function ProjectInvoices({ id, name }: { id: string; name: string }) {
+export default function ProjectInvoices({ id }: { id: string }) {
   const qc = useQueryClient()
   const [dlg, setDlg] = useState<{ kind: 'new' } | { kind: 'edit'; invoice: Invoice } | null>(null)
   const [expanded, setExpanded] = useState<number | null>(null)
@@ -314,15 +312,15 @@ export default function ProjectInvoices({ id, name }: { id: string; name: string
   const filtered = !!(search.trim() || status || from || to)
   const clear = () => { setSearch(''); setStatus(''); setFrom(''); setTo('') }
   // The server sends newest first.
-  const matching = invoices.filter(i =>
+  const shown = invoices.filter(i =>
     i.invoice_no.toLowerCase().includes(search.trim().toLowerCase())
+    && (!status || i.status === status)
     && (!from || i.invoice_date >= from)
     && (!to || i.invoice_date <= to))
-  const shown = matching.filter(i => !status || i.status === status)
   if (sort === 'oldest') shown.reverse()
   if (sort === 'high') shown.sort((a, b) => n(b.total) - n(a.total))
   if (sort === 'low') shown.sort((a, b) => n(a.total) - n(b.total))
-  const field = 'rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-brand'
+  const field = 'mt-1 block rounded-full border border-slate-200 bg-white px-4 py-2 text-sm text-slate-800 outline-none focus:border-brand'
 
   const paid = useMutation({
     mutationFn: (inv: Invoice) => markInvoicePaid(inv.id),
@@ -344,121 +342,119 @@ export default function ProjectInvoices({ id, name }: { id: string; name: string
 
   const totalInvoiced = shown.reduce((sum, inv) => sum + (inv.status === 'Draft' ? 0 : n(inv.total)), 0)
 
-  const stats = [
-    ...([['Draft', FileText], ['Submitted', Send], ['Paid', CheckCircle2]] as const).map(([st, icon]) => {
-      const list = matching.filter(i => i.status === st)
-      return { label: `${st} · ${list.length}`, value: list.reduce((sum, i) => sum + n(i.total), 0), icon, st: st as InvoiceStatus | '' }
-    }),
-    { label: filtered ? `Total invoiced · ${shown.length} of ${invoices.length}` : 'Total invoiced', value: totalInvoiced, icon: Wallet, st: '' as InvoiceStatus | '' },
-  ]
-
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex min-w-0 items-center gap-4">
-          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-brand text-white"><FileText size={22} /></span>
-          <div className="min-w-0">
-            <h1 className="text-2xl font-bold capitalize">{name.toLowerCase()}</h1>
-            <p className="text-sm text-slate-500">Client invoices raised for this project</p>
-          </div>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold text-slate-800">Invoices</h2>
+          <p className="mt-1 text-sm text-slate-500">Client invoices raised for this project.</p>
         </div>
         <button
           onClick={() => setDlg({ kind: 'new' })}
           disabled={!q.isSuccess || !!draft}
           title={draft ? `Submit or delete draft ${draft.invoice_no} first` : undefined}
-          className="flex items-center gap-2 rounded-lg bg-brand px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
+          className="flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-white disabled:opacity-50"
         >
-          <Plus size={16} />New Invoice
+          <Plus size={16} /> New Invoice
         </button>
       </div>
 
       {invoices.length > 0 && (
-        <>
-          <div className="card-shadow grid grid-cols-2 gap-2 rounded-3xl border border-slate-200 bg-white p-4 xl:grid-cols-4">
-            {stats.map(({ label, value, icon: Icon, st }) => {
-              const inner = (
-                <>
-                  <span style={GRADIENT} className="grid h-14 w-14 shrink-0 place-items-center rounded-full text-white shadow-md shadow-brand/30"><Icon size={22} /></span>
-                  <span className="min-w-0">
-                    <span className="block text-xs font-semibold text-slate-500">{label}</span>
-                    <span className="block text-lg font-bold text-brand tnum">{rwf(value)}</span>
-                  </span>
-                </>
-              )
-              const box = 'flex items-center gap-3 rounded-2xl p-3 text-left'
-              return st
-                ? <button key={label} type="button" aria-pressed={status === st} onClick={() => setStatus(status === st ? '' : st)} className={`${box} transition hover:bg-slate-50 ${status === st ? 'bg-brand/10 ring-2 ring-brand/30' : ''}`}>{inner}</button>
-                : <div key={label} className={box}>{inner}</div>
-            })}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-500">
-            <div className="relative min-w-52 flex-1">
-              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input value={search} onChange={e => setSearch(e.target.value)} aria-label="Search by invoice number" placeholder="Search invoice number…" className={`${field} w-full pl-9`} />
-            </div>
-            <label className="flex items-center gap-2">From
-              <input type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)} className={field} />
-            </label>
-            <label className="flex items-center gap-2">To
-              <input type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} className={field} />
-            </label>
-            <select value={sort} onChange={e => setSort(e.target.value)} aria-label="Sort order" className={field}>
+        <div className="flex flex-wrap items-end gap-4 text-sm text-slate-500">
+          <label>Invoice No.
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search…" className={`${field} w-44`} />
+          </label>
+          <label>From
+            <input type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)} className={field} />
+          </label>
+          <label>To
+            <input type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} className={field} />
+          </label>
+          <label>Status
+            <select value={status} onChange={e => setStatus(e.target.value as InvoiceStatus | '')} className={field}>
+              <option value="">All</option>
+              <option value="Draft">Draft</option>
+              <option value="Submitted">Submitted</option>
+              <option value="Paid">Paid</option>
+            </select>
+          </label>
+          <label>Sort order
+            <select value={sort} onChange={e => setSort(e.target.value)} className={field}>
               <option value="newest">Newest first</option>
               <option value="oldest">Oldest first</option>
               <option value="high">Highest amount</option>
               <option value="low">Lowest amount</option>
             </select>
-            {filtered && <button type="button" onClick={clear} className="text-brand hover:underline">Clear filters</button>}
-          </div>
-        </>
+          </label>
+          {filtered && <button type="button" onClick={clear} className="pb-2 text-brand hover:underline">Clear filters</button>}
+        </div>
+      )}
+
+      {/* Summary */}
+      {invoices.length > 0 && (
+        <div className="grid grid-cols-3 gap-3">
+          {(['Draft', 'Submitted', 'Paid'] as InvoiceStatus[]).map(s => {
+            const count = shown.filter(i => i.status === s).length
+            const amt = shown.filter(i => i.status === s).reduce((sum, i) => sum + parseFloat(i.total), 0)
+            return (
+              <div key={s} className="rounded-xl border border-brand bg-white p-4">
+                <p className="text-xs text-slate-500">{s}</p>
+                <p className="mt-1 text-lg font-semibold">{count} invoice{count !== 1 ? 's' : ''}</p>
+                <p className="text-xs text-slate-400">{rwf(amt)}</p>
+              </div>
+            )
+          })}
+        </div>
       )}
 
       {draft && <p className="text-sm text-amber-700">Submit or delete draft {draft.invoice_no} before starting the next invoice.</p>}
       {paid.error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{errMsg(paid.error)}</p>}
+
       {q.error && (
         <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">
           {errMsg(q.error)} <button onClick={() => q.refetch()} className="underline">Try again</button>
         </div>
       )}
 
-      {q.isLoading ? <p className="text-sm text-slate-500">Loading invoices…</p>
-        : !shown.length ? (
-          <div className="rounded-2xl border border-dashed border-slate-300 p-12 text-center text-slate-500">
-            {invoices.length ? 'No invoices match these filters.' : 'No invoices yet. Click "New Invoice" to create the first one.'}
-          </div>
-        ) : (
-          <div className="card-shadow overflow-x-auto rounded-3xl border border-slate-200 bg-white">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-slate-500">
-                <tr>{['Invoice No.', 'Date', 'Status', 'Items', 'Previous', 'This invoice', 'Cumulative', ''].map(h => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
-              </thead>
-              <tbody>
-                {shown.map(inv => (
-                  <Fragment key={inv.id}>
-                    <tr className="border-t border-slate-100 hover:bg-slate-50">
-                      <td className="px-4 py-3">
-                        <button type="button" aria-expanded={expanded === inv.id} onClick={() => setExpanded(expanded === inv.id ? null : inv.id)} className="flex items-center gap-2 whitespace-nowrap font-medium text-brand">
-                          {expanded === inv.id ? <ChevronUp size={15} /> : <ChevronDown size={15} />}{inv.invoice_no}
-                        </button>
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3">{dmy(inv.invoice_date)}</td>
-                      <td className="px-4 py-3"><span className={`rounded px-2 py-0.5 text-xs ${statusColor[inv.status]}`}>{inv.status}</span></td>
-                      <td className="px-4 py-3">{inv.lines.filter(l => n(l.quantity) !== 0).length}</td>
-                      <td className="whitespace-nowrap px-4 py-3 tnum">{rwf(n(inv.previous_total))}</td>
-                      <td className="whitespace-nowrap px-4 py-3 font-medium tnum">{rwf(n(inv.total))}</td>
-                      <td className="whitespace-nowrap px-4 py-3 tnum" title={inv.status === 'Draft' ? 'If submitted' : undefined}>{rwf(n(inv.previous_total) + n(inv.total))}</td>
-                      <td className="px-4 py-3">
-                        <div className="flex justify-end gap-3 whitespace-nowrap text-xs">
-                          {inv.status === 'Submitted' && <button disabled={paid.isPending} onClick={() => paid.mutate(inv)} className="text-emerald-700 hover:underline">Mark paid</button>}
-                          {inv.latest && <button onClick={() => setDlg({ kind: 'edit', invoice: inv })} className="text-brand hover:underline">Edit</button>}
-                          {inv.latest && <button onClick={() => { del.reset(); setDeleting(inv) }} className="text-red-600 hover:underline">Delete</button>}
-                        </div>
-                      </td>
-                    </tr>
-                    {expanded === inv.id && (
-                      <tr className="border-t border-slate-100">
-                        <td colSpan={8} className="px-4 pb-4">
+      {q.isLoading ? (
+        <p className="text-sm text-slate-500">Loading invoices…</p>
+      ) : invoices.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-slate-500">
+          No invoices yet. Click "New Invoice" to create the first one.
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {!shown.length && <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-slate-500">No invoices match these filters.</p>}
+          {shown.map(inv => (
+            <div key={inv.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                <div className="flex items-center gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setExpanded(expanded === inv.id ? null : inv.id)}
+                    className="text-slate-400 hover:text-slate-600"
+                  >
+                    {expanded === inv.id ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                  </button>
+                  <div>
+                    <p className="font-semibold">{inv.invoice_no}</p>
+                    <p className="text-xs text-slate-500">{dmy(inv.invoice_date)} · {inv.lines.filter(l => n(l.quantity) !== 0).length} billed</p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-4">
+                  <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${statusColor[inv.status]}`}>{inv.status}</span>
+                  <p className="font-semibold tnum">{rwf(parseFloat(inv.total))}</p>
+                  <div className="flex gap-2">
+                    {inv.status === 'Submitted' && <button disabled={paid.isPending} onClick={() => paid.mutate(inv)} className="text-xs text-emerald-700 hover:underline">Mark paid</button>}
+                    {inv.latest && <button onClick={() => setDlg({ kind: 'edit', invoice: inv })} className="text-xs text-brand hover:underline">Edit</button>}
+                    {inv.latest && <button onClick={() => { del.reset(); setDeleting(inv) }} className="text-xs text-red-600 hover:underline">Delete</button>}
+                  </div>
+                </div>
+              </div>
+
+              {expanded === inv.id && (
+                <div className="border-t border-slate-100 px-5 pb-4">
                   {inv.notes && <p className="mb-3 mt-3 text-sm text-slate-500">{inv.notes}</p>}
                   <div className="mt-3 overflow-x-auto">
                     <table className="w-full border-collapse text-sm">
@@ -469,15 +465,17 @@ export default function ProjectInvoices({ id, name }: { id: string; name: string
                       <Totals previous={n(inv.previous_total)} present={n(inv.total)} />
                     </table>
                   </div>
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
+                </div>
+              )}
+            </div>
+          ))}
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 px-5 py-3 text-right">
+            <span className="text-sm text-slate-500">{filtered ? `Total invoiced (${shown.length} of ${invoices.length} shown): ` : 'Total invoiced: '}</span>
+            <span className="font-semibold tnum">{rwf(totalInvoiced)}</span>
           </div>
-        )}
+        </div>
+      )}
 
       {dlg && (
         <InvoiceDialog

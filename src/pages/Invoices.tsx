@@ -17,8 +17,11 @@ export default function Invoices() {
 
   if (projectId) return (
     <div className="space-y-6">
-      <Link to={link('')} className="text-sm text-brand">← All projects</Link>
-      <ProjectInvoices key={projectId} id={projectId} name={project?.name ?? projectId} />
+      <div>
+        <Link to={link('')} className="text-sm text-brand">← All projects</Link>
+        <h1 className="mt-2 text-xl font-semibold">{project?.name ?? projectId}</h1>
+      </div>
+      <ProjectInvoices key={projectId} id={projectId} />
     </div>
   )
 
