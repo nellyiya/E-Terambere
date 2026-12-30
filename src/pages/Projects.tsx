@@ -10,10 +10,10 @@ import { listProjects } from '../services/projectsApi'
 export const badge: Record<string, string> = { Active: 'bg-brand/10 text-brand', Planning: 'bg-amber-100 text-amber-700', 'On Hold': 'bg-red-100 text-red-700', Completed: 'bg-slate-100 text-slate-600' }
 export const dot: Record<string, string> = { Active: 'bg-brand', Planning: 'bg-amber-500', 'On Hold': 'bg-red-500', Completed: 'bg-slate-400' }
 
-export const Ring = ({ v, size = 60, label }: { v: number; size?: number; label?: string }) => {
+export const Ring = ({ v, size = 60, label, color = 'var(--color-brand)' }: { v: number; size?: number; label?: string; color?: string }) => {
   const c = Math.min(100, v), r = size * 0.4, k = 2 * Math.PI * r, h = size / 2
   return <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="shrink-0" role="img" aria-label={`${label ?? 'Progress'} ${v}%`}>
-    <circle cx={h} cy={h} r={r} fill="none" stroke="var(--color-slate-100)" strokeWidth="6" /><circle cx={h} cy={h} r={r} fill="none" stroke={v > 100 ? '#dc2626' : 'var(--color-brand)'} strokeWidth="6" strokeLinecap="round" strokeDasharray={`${(c / 100) * k} ${k}`} transform={`rotate(-90 ${h} ${h})`} />
+    <circle cx={h} cy={h} r={r} fill="none" stroke="var(--color-slate-100)" strokeWidth="6" /><circle cx={h} cy={h} r={r} fill="none" stroke={v > 100 ? '#dc2626' : color} strokeWidth="6" strokeLinecap={c > 0 ? 'round' : 'butt'} strokeDasharray={`${(c / 100) * k} ${k}`} transform={`rotate(-90 ${h} ${h})`} />
     <text x={h} y={h + 4} textAnchor="middle" fontSize={size * 0.21} fontWeight="600" fill="currentColor">{v}%</text></svg>
 }
 
@@ -27,21 +27,6 @@ const tone = (st: string) => {
 }
 
 const pct1 = (n: number) => Number((n ?? 0).toFixed(1))   // 78.630137 -> 78.6
-
-const PBar = ({ label, v: raw }: { label: string; v: number }) => {
-  const v = pct1(raw)
-  return (
-    <div>
-      <div className="mb-1.5 flex items-center justify-between text-sm">
-        <span>{label}</span>
-        <span className={`tnum font-semibold ${v > 100 ? 'text-red-700' : ''}`}>{v}%</span>
-      </div>
-      <div className="h-2.5 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label={label} aria-valuenow={v} aria-valuemin={0} aria-valuemax={100}>
-        <div className={`h-full rounded-full transition-all duration-700 ${v > 100 ? 'bg-red-600' : 'bg-brand'}`} style={{ width: `${Math.min(100, v)}%` }} />
-      </div>
-    </div>
-  )
-}
 
 export default function Projects() {
   const [sp, setSp] = useSearchParams()
@@ -141,12 +126,15 @@ export default function Projects() {
             </div>
           </div>
 
-          <div className="mt-5 space-y-2">
-            <PBar label="Contract Time Progress" v={p.progress} />
-            <PBar label="Financial Progress" v={p.financialProgress} />
-            <PBar label="Invoicing Progress" v={p.invoicingProgress} />
-            {p.financialProgress > 100 && <p className="text-xs font-medium text-red-700">Check BOQ: earned value is above the contract value</p>}
+          <div className="mt-5 grid grid-cols-3 gap-2 text-center">
+            {([['Contract time', p.progress, 'var(--color-brand)'], ['Financial', p.financialProgress, '#e8842b'], ['Invoicing', p.invoicingProgress, '#3b82f6']] as const).map(([label, v, color]) => (
+              <div key={label} className="flex flex-col items-center gap-1.5">
+                <Ring v={pct1(v)} size={80} color={color} label={`${label} progress`} />
+                <span className="text-xs text-slate-500">{label}</span>
+              </div>
+            ))}
           </div>
+          {p.financialProgress > 100 && <p className="mt-2 text-xs font-medium text-red-700">Check BOQ: earned value is above the contract value</p>}
 
           <div className="mt-5 flex items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs text-slate-500">
             <span className="flex min-w-0 items-center gap-2">
