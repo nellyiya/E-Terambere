@@ -180,7 +180,7 @@ export default function Reports() {
 
       {error ? (
         <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">
-          Could not load reports. {errMsg(error)}{' '}
+          We couldn't load the reports.{' '}
           <button onClick={() => refetch()} className="underline">
             Try again
           </button>
@@ -193,8 +193,8 @@ export default function Reports() {
           title={filtered ? 'No reports match' : 'No reports yet'}
           text={
             filtered
-              ? 'Widen the date range or clear a filter.'
-              : 'Reports appear here once they are added. Click Add Report to record the first one.'
+              ? 'Try other dates or clear a filter.'
+              : 'Click Add Report to create the first one.'
           }
         >
           {!filtered && (
@@ -334,9 +334,8 @@ export default function Reports() {
           onConfirm={() => del.mutate(dlg.r.id)}
           onCancel={() => setDlg(null)}
         >
-          {dlg.r.projectName}, {dlg.r.site}, {dlg.r.date}. This also removes the workers,
-          equipment and materials recorded in it, and changes the project's progress and
-          cost figures. It cannot be undone.
+          {dlg.r.projectName}, {dlg.r.site}, {dlg.r.date}. Everything in this report will be
+          deleted. You cannot undo this.
         </ConfirmDialog>
       )}
     </div>

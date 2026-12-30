@@ -21,15 +21,15 @@ type Extra = {
 }
 type EquipExtra = { kind?: string | null; tripsSand?: number | null; tripsStones?: number | null; fuelOpening?: number | null; rateSnapshot?: number | null; rateUnit?: string | null; rateSource?: string | null }
 const savedRateSource = (source?: string | null) =>
-  source === 'approval_snapshot' ? 'Saved at approval' :
-  source === 'legacy_estimate' ? 'Legacy estimate' : 'No saved rate'
+  source === 'approval_snapshot' ? 'Set on approval' :
+  source === 'legacy_estimate' ? 'Estimate' : 'No rate yet'
 const savedRate = (rate?: number | null, source?: string | null, unit = '') =>
-  rate == null ? 'No saved rate' :
+  rate == null ? 'No rate yet' :
   `${num(rate)} RWF${unit ? `/${unit}` : ''} - ${savedRateSource(source)}`
 // Only USED lines are charged (see costing.py). Received lines are stock coming in.
 const materialRate = (kind: string, rate?: number | null, source?: string | null, unit = '') =>
-  kind === 'received' ? 'Stock in, not charged'
-    : rate == null ? 'Charged at the register price' : savedRate(rate, source, unit)
+  kind === 'received' ? 'Not charged'
+    : rate == null ? 'Charged at the normal price' : savedRate(rate, source, unit)
 
 const th = 'whitespace-nowrap border-b border-slate-200 px-3 py-2 text-left text-xs font-medium text-slate-500', td = 'px-3 py-3 align-top'
 const Sec = ({ t, aside, bare, children }: { t: string; aside?: React.ReactNode; bare?: boolean; children: React.ReactNode }) =>
@@ -104,7 +104,7 @@ function ReportView({ code, onClose, onAction }: { code: string; onClose: () => 
             <ol className="space-y-3">{acts.map((a, i) => <li key={i} className="flex gap-3"><span className="tnum w-5 shrink-0 pt-px text-right text-sm font-semibold text-brand">{i + 1}.</span>
               <span className="min-w-0"><span className="break-words text-slate-800">{a.description}</span>
                 {(a.quantity || a.location) && <span className="mt-0.5 block text-xs text-slate-500">{[a.quantity && `Quantity: ${a.quantity}`, a.location && `Location: ${a.location}`].filter(Boolean).join('  -  ')}</span>}</span></li>)}</ol>}
-            {!!d.work?.length && <div className="mt-5"><Sub t="Bill of quantities items completed" /><Scroll><table className="w-full min-w-[28rem] text-sm"><thead><tr><th className={th}>Item</th><th className={th}>Description</th><th className={th}>Quantity</th><th className={th}>Amount</th></tr></thead>
+            {!!d.work?.length && <div className="mt-5"><Sub t="Work items completed" /><Scroll><table className="w-full min-w-[28rem] text-sm"><thead><tr><th className={th}>Item</th><th className={th}>Description</th><th className={th}>Quantity</th><th className={th}>Amount</th></tr></thead>
               <tbody>{d.work.map((w, i) => <tr key={i} className={row}><td className={td}>{w.itemNo}</td><td className={td}>{w.description}</td><td className={`${td} tnum`}>{num(w.quantity)} {w.unit}</td><td className={`${td} tnum font-medium`}>{num(w.amount)} RWF</td></tr>)}</tbody></table></Scroll></div>}
             </Sec>
 
@@ -159,16 +159,16 @@ const tbl = (heads: string[], rows: unknown[][]) => rows.length ? `<table><thead
 // "Download" opens a clean printable copy of the report: choose "Save as PDF" in the print window.
 async function downloadReport(code: string) {
   const w = window.open('', '_blank')
-  if (!w) throw new Error('Your browser blocked the download window. Allow pop-ups for this site and try again.')
+  if (!w) throw new Error('Please allow pop-ups, then try again.')
   w.document.write(`<title>Report ${esc(code)}</title><p style="font-family:sans-serif;padding:24px">Preparing report...</p>`)
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const d: any = await getReport(code)
     const acts: string[] = d.activityDetails?.length ? d.activityDetails.map((a: { description: string }) => a.description) : d.activities ?? []
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const sourceLabel = (s: string | null | undefined) => s === 'approval_snapshot' ? 'Saved at approval' : s === 'legacy_estimate' ? 'Legacy estimate' : 'No saved rate'
-    const rateLabel = (rate: number | null | undefined, source: string | null | undefined, unit: string) => rate == null ? 'No saved rate' : `${num(rate)} RWF/${unit} (${sourceLabel(source)})`
-    const mats = (k: string) => (d.materials ?? []).filter((m: any) => m.kind === k).map((m: any) => [m.name, `${num(m.quantity)} ${m.unit}`, k === 'received' ? 'Stock in, not charged' : m.rateSnapshot == null ? 'Charged at the register price' : rateLabel(m.rateSnapshot, m.rateSource, m.unit)])
+    const sourceLabel = (s: string | null | undefined) => s === 'approval_snapshot' ? 'Set on approval' : s === 'legacy_estimate' ? 'Estimate' : 'No rate yet'
+    const rateLabel = (rate: number | null | undefined, source: string | null | undefined, unit: string) => rate == null ? 'No rate yet' : `${num(rate)} RWF/${unit} (${sourceLabel(source)})`
+    const mats = (k: string) => (d.materials ?? []).filter((m: any) => m.kind === k).map((m: any) => [m.name, `${num(m.quantity)} ${m.unit}`, k === 'received' ? 'Not charged' : m.rateSnapshot == null ? 'Charged at the normal price' : rateLabel(m.rateSnapshot, m.rateSource, m.unit)])
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Report ${esc(code)}</title><style>
       body{font-family:Poppins,Arial,sans-serif;color:#0f172a;margin:32px;font-size:13px;line-height:1.5}
       h1{font-size:22px;margin:0}h2{font-size:14px;margin:26px 0 8px;padding-bottom:6px;border-bottom:1px solid #e2e8f0}
@@ -230,9 +230,9 @@ export function ReportActions({ r, onEdit, onDelete }: { r: { id: string; status
         {onDelete && <><div className="my-1 border-t border-slate-100" /><Item tone="red" icon={Trash2} t="Delete report" on={() => { setMenu(null); onDelete() }} /></>}
       </div></Portal>}
     {dlg === 'view' && <ReportView code={r.id} onClose={() => setDlg(null)} onAction={a => open(a)} />}
-    {dlg === 'approve' && <Portal><ConfirmDialog title={`Approve report ${r.id}?`} confirmLabel="Yes, approve" busy={approve.isPending} error={approve.error ? errMsg(approve.error) : undefined} onConfirm={() => approve.mutate()} onCancel={() => setDlg(null)}>Its workers, equipment and materials will count towards {r.projectName}'s totals and progress.</ConfirmDialog></Portal>}
+    {dlg === 'approve' && <Portal><ConfirmDialog title={`Approve report ${r.id}?`} confirmLabel="Yes, approve" busy={approve.isPending} error={approve.error ? errMsg(approve.error) : undefined} onConfirm={() => approve.mutate()} onCancel={() => setDlg(null)}>This report will be added to {r.projectName}'s totals.</ConfirmDialog></Portal>}
     {dlg === 'return' && <Portal><ConfirmDialog danger title={`Return report ${r.id} for correction?`} confirmLabel="Yes, return it" confirmDisabled={note.trim().length < 3} busy={ret.isPending} error={ret.error ? errMsg(ret.error) : undefined} onConfirm={() => ret.mutate()} onCancel={() => setDlg(null)}>
-      {r.status === 'Approved' ? 'It will stop counting towards the project totals until it is corrected, resubmitted and approved again. ' : 'It will not count until it is corrected, resubmitted and approved. '}Tell the supervisor what to fix:
+      {r.status === 'Approved' ? 'It will be removed from the totals until approved again. ' : 'It will not count until approved. '}Tell the supervisor what to fix:
       <textarea value={note} onChange={e => setNote(e.target.value)} maxLength={500} rows={3} autoFocus placeholder="e.g. The number of helpers looks wrong" className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></ConfirmDialog></Portal>}
-    {dlg === 'resubmit' && <Portal><ConfirmDialog title={`Resubmit report ${r.id}?`} confirmLabel="Yes, resubmit" busy={resub.isPending} error={resub.error ? errMsg(resub.error) : undefined} onConfirm={() => resub.mutate()} onCancel={() => setDlg(null)}>It goes back to Pending so it can be reviewed again. The same report is reused, nothing is duplicated.</ConfirmDialog></Portal>}</span>)
+    {dlg === 'resubmit' && <Portal><ConfirmDialog title={`Resubmit report ${r.id}?`} confirmLabel="Yes, resubmit" busy={resub.isPending} error={resub.error ? errMsg(resub.error) : undefined} onConfirm={() => resub.mutate()} onCancel={() => setDlg(null)}>This sends the report for approval again.</ConfirmDialog></Portal>}</span>)
 }

@@ -385,8 +385,16 @@ function Form({
 
   const sites = fd?.projects.find(p => p.id === v.project)?.sites ?? []
 
+  // Only the supervisors assigned to the chosen project are offered. If there is just one, it is filled in.
+  const assignedIds = fd?.projects.find(p => p.id === v.project)?.supervisorIds
+  const supervisorOptions = (fd?.supervisors ?? []).filter(s =>
+    !assignedIds || assignedIds.includes(s.id) || String(s.id) === v.supervisor)
+  const onlyId = assignedIds?.length === 1 ? String(assignedIds[0]) : ''
+  const supervisorId = v.supervisor || onlyId
+  const noSupervisor = assignedIds?.length === 0 && !supervisorId
+
   // One report per site, per supervisor, per day.
-  const supervisorName = fd?.supervisors.find(s => String(s.id) === v.supervisor)?.name
+  const supervisorName = fd?.supervisors.find(s => String(s.id) === supervisorId)?.name
   const { data: sameDay } = useQuery({
     queryKey: ['reports', 'same-day', v.project, v.site, v.date],
     queryFn: () => listReports(
@@ -411,49 +419,51 @@ function Form({
 
   const e: Record<string, string> = {}
 
-  if (!v.project) e.project = 'Choose a project.'
-  if (!v.site) e.site = 'Choose a site.'
-  if (!v.supervisor) e.supervisor = 'Choose a supervisor.'
+  if (!v.project) e.project = 'Please choose a project.'
+  if (!v.site) e.site = 'Please choose a site.'
+  if (!supervisorId) e.supervisor = noSupervisor
+    ? 'This project has no supervisor yet. Please assign one first.'
+    : 'Please choose a supervisor.'
   if (!v.date || v.date > new Date(Date.now() + 864e5).toISOString().slice(0, 10)) {
-    e.date = 'Enter a valid report date.'
+    e.date = 'Please choose a valid date.'
   }
   if (v.start && v.end && v.end <= v.start) {
-    e.end = 'Work end must be after work started.'
+    e.end = 'End time must be after start time.'
   }
   if (!initial?.activities?.length && !boq.some(w => w.boqItemId && num(w.quantity) > 0)) {
-    e.boq = 'Add at least one BOQ item with a completed quantity.'
+    e.boq = 'Please add the work done and its quantity.'
   }
   if (boq.some(w =>
     (w.boqItemId.trim() || w.quantity.trim()) &&
     (!w.boqItemId || !(num(w.quantity) > 0))
   )) {
-    e.boq = 'Each BOQ row needs an item and a quantity greater than zero.'
+    e.boq = 'Choose an item and enter a quantity above 0.'
   }
   if (eq.some(x =>
     (!x.registerId && x.name.trim().length < 2) ||
     [x.hours, x.opening, x.received, x.used, x.sand, x.stones].some(t => !(num(t) >= 0))
   )) {
-    e.eq = 'Select registered equipment and enter valid non-negative numbers.'
+    e.eq = 'Choose the equipment. Numbers cannot be below 0.'
   } else if (eq.some(x =>
     isDayPriced(equipmentRegister.find(r => String(r.id) === x.registerId)) && ![0, 1].includes(num(x.hours))
   )) {
-    e.eq = 'Day-priced equipment needs 1 day (worked) or 0 (did not work).'
+    e.eq = 'Enter 1 if it worked, or 0 if it did not.'
   }
   if (mats.some(x =>
     (!x.registerId && x.name.trim().length < 2) || !(num(x.qty) >= 0)
   )) {
-    e.mats = 'Select a registered material and enter a valid quantity.'
+    e.mats = 'Choose a material and enter a quantity.'
   }
   if ((fuelLitres > 0 || fuelUsedLitres > 0) && !materialsLoading && !materialsError && !fuelItem) {
-    e.fuel = 'Diesel was received, but Mazout is not in this project\'s Materials register. Add it on the Materials page first.'
+    e.fuel = 'Please add Mazout on the Materials page first.'
   }
   if (subs.some(s =>
     (s.contractItemId || s.quantity.trim()) &&
     (!s.contractItemId || !validQty(s.quantity))
   )) {
-    e.subs = 'Each subcontract row needs an item and a quantity greater than zero.'
+    e.subs = 'Choose an item and enter a quantity above 0.'
   } else if (new Set(subs.map(s => s.contractItemId).filter(Boolean)).size !== subs.filter(s => s.contractItemId).length) {
-    e.subs = 'Each contracted item can be used only once per report.'
+    e.subs = 'This item is already added.'
   }
   if (wk.some(w =>
     w.role.trim().length < 2 ||
@@ -462,14 +472,14 @@ function Form({
     !Number.isInteger(num(w.wage)) ||
     num(w.wage) < 0
   )) {
-    e.wk = 'Each worker line needs a role, whole number of people and labor rate.'
+    e.wk = 'Choose a category and enter the number of people.'
   }
 
   if (oc.some(x =>
     x.name.trim().length < 2 || x.description.trim().length < 2 || !x.unit ||
     !(num(x.quantity) > 0) || !(num(x.rate) > 0)
   )) {
-    e.costs = 'Each other cost needs a name, description, unit, quantity and rate.'
+    e.costs = 'Please fill in every box for each cost.'
   }
 
   const labor = wk.reduce(
@@ -513,7 +523,7 @@ function Form({
     return {
       project: v.project,
       site: v.site,
-      supervisorId: v.supervisor ? Number(v.supervisor) : null,
+      supervisorId: supervisorId ? Number(supervisorId) : null,
       date: v.date,
       activity: list[0]?.slice(0, 120) ?? 'BOQ work completed',
       status: v.status,
@@ -627,7 +637,7 @@ function Form({
     setV(p => ({
       ...p,
       [k]: val,
-      ...(k === 'project' ? { site: '' } : {}),
+      ...(k === 'project' && val !== p.project ? { site: '', supervisor: '' } : {}),
     }))
   }
 
@@ -643,7 +653,7 @@ function Form({
     return (
       <Shell title="Report saved" onClose={onClose}>
         <p className="mb-2 text-sm">
-          The report was saved. Please check these fuel balances:
+          Report saved. Please check the fuel numbers:
         </p>
         <ul className="mb-4 list-disc space-y-1 pl-5 text-sm text-amber-700">
           {warn.map(w => <li key={w}>{w}</li>)}
@@ -705,16 +715,19 @@ function Form({
 
               <Field label="Supervisor">
                 <select
-                  value={v.supervisor}
+                  value={supervisorId}
+                  disabled={!v.project || (!!onlyId && supervisorId === onlyId)}
                   onChange={ev => set('supervisor', ev.target.value)}
                   className={`${cls} ${inputError('supervisor')}`}
                 >
-                  <option value="">Select supervisor...</option>
-                  {fd?.supervisors.map(s => (
+                  <option value="">{v.project ? 'Select supervisor...' : 'Choose a project first'}</option>
+                  {supervisorOptions.map(s => (
                     <option key={s.id} value={s.id}>{s.name}</option>
                   ))}
                 </select>
-                <Err k="supervisor" />
+                {noSupervisor
+                  ? <p className="mt-1 text-xs text-amber-700">This project has no supervisor yet. Please assign one first.</p>
+                  : <Err k="supervisor" />}
               </Field>
 
               <Field label="Report date">
@@ -766,15 +779,15 @@ function Form({
 
           <Section
             title="Work Done" icon={Hammer}
-            subtitle="Select contract BOQ items and enter quantities completed"
+            subtitle="Choose the work done and enter how much"
             add="Add BOQ item"
             onAdd={() => setBoq([...boq, { boqItemId: '', quantity: '' }])}
           >
-            {boqLoading && <p className="text-sm text-slate-500">Loading project BOQ...</p>}
-            {boqError && <p className="text-sm text-red-600">Could not load project BOQ items.</p>}
+            {boqLoading && <p className="text-sm text-slate-500">Loading work items...</p>}
+            {boqError && <p className="text-sm text-red-600">We couldn't load the work items. Please refresh.</p>}
             {!boqLoading && !boqError && boqItems.length === 0 && (
               <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
-                No BOQ items are registered for this project yet.
+                This project has no work items yet.
               </p>
             )}
             {boq.map((w, i) => (
@@ -813,10 +826,10 @@ function Form({
             onAdd={() => setSubs([...subs, { contractItemId: '', quantity: '' }])}
           >
             {contractLoading && subs.length > 0 && <p className="text-sm text-slate-500">Loading contracted items...</p>}
-            {contractError && <p className="text-sm text-red-600">Could not load the contracted items.</p>}
+            {contractError && <p className="text-sm text-red-600">We couldn't load the subcontract items. Please refresh.</p>}
             {!contractLoading && !contractError && contractItems.length === 0 && subs.length > 0 && (
               <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
-                No contracted items are registered for this project yet. Add them on the Subcontractors page.
+                Please add items on the Subcontractors page first.
               </p>
             )}
             {subs.map((s, i) => {
@@ -860,7 +873,7 @@ function Form({
 
           <Section
             title="Equipment Used" icon={Wrench}
-            subtitle="Select equipment from this project's register"
+            subtitle="Choose the equipment used on this project"
             add="Add equipment"
             onAdd={() => setEq([...eq, {
               kind: 'Machine', registerId: '', name: '', details: '',
@@ -868,8 +881,8 @@ function Form({
               received: '0', used: '0',
             }])}
           >
-            {equipmentLoading && <p className="text-sm text-slate-500">Loading equipment register...</p>}
-            {equipmentError && <p className="text-sm text-red-600">Could not load equipment register.</p>}
+            {equipmentLoading && <p className="text-sm text-slate-500">Loading equipment...</p>}
+            {equipmentError && <p className="text-sm text-red-600">We couldn't load the equipment. Please refresh.</p>}
             {eq.map((x, i) => {
               const perDay = isDayPriced(equipmentRegister.find(r => String(r.id) === x.registerId))
               return (
@@ -916,7 +929,7 @@ function Form({
                       <input type="number" min="0" max={perDay ? 1 : 24} step={perDay ? 1 : 'any'} value={x.hours}
                         onChange={ev => upd(eq, setEq, i, { hours: ev.target.value })}
                         className={cls} />
-                      {perDay && <span className="mt-1 block text-[11px] text-slate-400">Day rate: 1 = worked today (charged as 1 day), 0 = did not work</span>}
+                      {perDay && <span className="mt-1 block text-[11px] text-slate-400">Enter 1 if it worked today, or 0 if not</span>}
                     </Field>
                   </div>
                   {x.kind === 'Truck' && (
@@ -939,7 +952,7 @@ function Form({
                         onChange={ev => upd(eq, setEq, i, { opening: ev.target.value })}
                         className={`${cls} ${fuelLoading || !x.name || previousFor(x) ? 'cursor-not-allowed bg-slate-100 text-slate-600' : ''}`} />
                       <span className="mt-1 block text-[11px] text-slate-400">
-                        {!x.name ? 'Select equipment first' : fuelLoading ? 'Loading...' : previousFor(x) ? 'From the previous report' : 'No earlier report: enter the opening fuel'}
+                        {!x.name ? 'Select equipment first' : fuelLoading ? 'Loading...' : previousFor(x) ? 'From the previous report' : 'First report: enter the fuel at the start'}
                       </span>
                     </Field>
                     <Field label="Fuel received (L)">
@@ -955,7 +968,6 @@ function Form({
                       <p className="mt-2 text-sm font-semibold text-brand">
                         {openingFor(x) + num(x.received) - num(x.used)} L
                       </p>
-                      <p className="mt-1 text-xs text-brand">Opening + Received − Used</p>
                     </div>
                   </div>
                 </div>
@@ -969,14 +981,14 @@ function Form({
               key={kind}
               title={kind === 'received' ? 'Materials Received' : 'Materials Used'}
               icon={kind === 'received' ? Truck : Package}
-              subtitle={kind === 'received' ? 'Materials delivered to the site (stock in, not charged)' : 'Materials consumed during work (this is what is charged)'}
+              subtitle={kind === 'received' ? 'Materials brought to the site (not charged)' : 'Materials used for work (charged)'}
               add={kind === 'received' ? 'Add received' : 'Add used'}
               onAdd={() => setMats([...mats, {
                 kind, registerId: '', name: '', qty: '', unit: '',
               }])}
             >
-              {materialsLoading && <p className="text-sm text-slate-500">Loading materials register...</p>}
-              {materialsError && <p className="text-sm text-red-600">Could not load materials register.</p>}
+              {materialsLoading && <p className="text-sm text-slate-500">Loading materials...</p>}
+              {materialsError && <p className="text-sm text-red-600">We couldn't load the materials. Please refresh.</p>}
               {(kind === 'received' ? fuelLitres : fuelUsedLitres) > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-brand/25 bg-brand/5 p-4">
                   <div>
@@ -984,7 +996,6 @@ function Form({
                       {fuelItem?.description ?? 'Mazout'}: {trimDec(String(kind === 'received' ? fuelLitres : fuelUsedLitres))} {fuelItem?.unit ?? 'L'}
                     </p>
                   </div>
-                  <span className="rounded-full bg-white px-3 py-1 text-xs font-medium text-slate-500">Automatic</span>
                 </div>
               )}
               {mats.filter(x => x.kind === kind).length === 0 && (kind === 'received' ? fuelLitres : fuelUsedLitres) <= 0 && (
@@ -1034,7 +1045,7 @@ function Form({
                     <Remove onClick={() => drop(mats, setMats, i)} />
                     {kind === 'received' && x.registerId && !mats.some(y => y.kind === 'used' && y.registerId === x.registerId) && (
                       <p className="w-full text-xs text-amber-700">
-                        Not charged yet. The cost is counted when this material is entered under Materials Used.
+                        Not charged until you add it under Materials Used.
                       </p>
                     )}
                   </div>
@@ -1105,7 +1116,7 @@ function Form({
                   </div>
                   {wagesError && (
                     <p className="mt-2 text-xs text-red-600">
-                      Could not load official labor categories. {errMsg(wagesError)}
+                      We couldn't load worker categories. Please refresh.
                     </p>
                   )}
 
@@ -1261,7 +1272,7 @@ function Form({
 
           {code && (
             <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">
-              Saving changes sends this report back to Pending. It must be approved again before it counts towards project totals.
+              After saving, this report needs approval again.
             </p>
           )}
 
@@ -1273,7 +1284,7 @@ function Form({
 
           {touched && Object.keys(e).length > 0 && (
             <p className="text-sm text-red-600">
-              Please fix the highlighted problems above.
+              Please check the messages in red above.
             </p>
           )}
 
@@ -1309,7 +1320,7 @@ function Form({
           }}
         >
           {code
-            ? 'Your changes replace the saved report. The report will be sent back for approval.'
+            ? 'Your changes will be saved and sent for approval.'
             : `This adds a report for ${fd?.projects.find(p => p.id === v.project)?.name ?? v.project} (${v.site}, ${v.date}).`}
         </ConfirmDialog>
       )}

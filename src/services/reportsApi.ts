@@ -576,7 +576,7 @@ export const deleteReport = async (code: string) => {
 
 export const getFilterData = async () =>
   (await api.get('/filters')).data as {
-    projects: { id: string; name: string; sites: string[] }[]
+    projects: { id: string; name: string; sites: string[]; supervisorIds?: number[] }[]
     supervisors: { id: number; name: string }[]
   }
 

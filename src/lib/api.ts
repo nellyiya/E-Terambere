@@ -13,10 +13,10 @@ for (const c of [api, authClient]) { c.interceptors.request.use(attach); c.inter
 // Turns any request failure into one readable sentence for the screen.
 export const errMsg = (e: unknown): string => {
   if (axios.isAxiosError(e)) {
-    if (!e.response) return 'Cannot reach the server. Check that the backend is running on port 8000.'
+    if (!e.response) return 'No connection. Check your internet and try again.'
     const d = e.response.data?.detail
     if (typeof d === 'string') return d
-    if (Array.isArray(d)) return d.map((x: { loc?: string[]; msg: string }) => `${x.loc?.slice(-1)[0] ?? 'Field'}: ${x.msg}`).join('; ')
+    if (Array.isArray(d)) return 'Please check what you entered and try again.'
   }
   return 'Something went wrong. Please try again.'
 }
