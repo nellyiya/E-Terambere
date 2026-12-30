@@ -1332,7 +1332,7 @@ def rebuild_fuel_chain(db: Session, project_id: int) -> None:
         line.fuel_balance = closing
         balance[key] = closing
 
-def save_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn, preserve_work: bool = False):
+def save_report_lines(db: Session, rep: Report, p: Project, site: Site, body: ReportIn, preserve_work: bool = False):
     if not preserve_work:
         db.execute(delete(ReportWork).where(ReportWork.report_id == rep.id))
     # A save that does not send costs (an older form) keeps the ones already recorded.
@@ -1707,7 +1707,7 @@ def create_report(body: ReportIn, db: Session = Depends(get_db), admin: AdminUse
     db.add(r); db.flush()
     count = db.scalar(select(func.count()).select_from(Report)) or 0
     r.code = f"RPT-{count:04d}"
-    save_lines(db, r, p, site, body)
+    save_report_lines(db, r, p, site, body)
     rebuild_fuel_chain(db, p.id)
     log_event(db, r, "submitted", admin.email)
     warnings = fuel_warnings(db, r, p, body)
@@ -1783,7 +1783,7 @@ def update_report(code: str, body: ReportIn, db: Session = Depends(get_db), admi
     log_event(db, r, action, admin.email, note)
     r.notes = (body.notes or "").strip() or None
     r.start_time, r.end_time, r.challenge = body.start_time, body.end_time, (body.challenge or "").strip() or None
-    save_lines(db, r, p, site, body, preserve_work=True)
+    save_report_lines(db, r, p, site, body, preserve_work=True)
     rebuild_fuel_chain(db, p.id)
     warnings = fuel_warnings(db, r, p, body)
     db.commit()
