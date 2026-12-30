@@ -1,12 +1,12 @@
 import { Fragment, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, X, Trash2, ChevronDown, ChevronUp } from 'lucide-react'
+import { Plus, X, Trash2, ChevronDown, ChevronUp, Eye, Download, Pencil, CheckCircle2 } from 'lucide-react'
 import { errMsg } from '../lib/api'
 import { formatDecimal } from '../lib/decimal'
 import { dmy } from '../lib/period'
 import { rwf } from '../services/costs'
 import { mgmtKeys } from '../services/managementApi'
-import { projectChangedKeys } from '../services/projectsApi'
+import { getProject, projectChangedKeys } from '../services/projectsApi'
 import {
   listInvoices,
   listBillingItems,
@@ -91,6 +91,48 @@ function SheetRow({ row, quantity, amount, input }: { row: SheetValues; quantity
     </tr>
   )
 }
+
+const esc = (v: string) => v.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+
+// Opens the print window for one invoice; "Save as PDF" there downloads it.
+function downloadInvoice(inv: Invoice, project: string) {
+  const td = (v: string, num = false) => `<td${num ? ' class="n"' : ''}>${esc(v)}</td>`
+  const rows = inv.lines.map(l => '<tr>' + [
+    td(l.item_no ?? '–'), td(l.description), td(l.unit),
+    td(l.boq_quantity === null ? '–' : fmt(n(l.boq_quantity)), true), td(fmt(n(l.rate)), true),
+    td(l.boq_quantity === null ? '–' : fmt(n(l.boq_quantity) * n(l.rate)), true),
+    ...[l.previous_quantity, l.quantity, l.cumulative_quantity, l.previous_amount, l.amount, l.cumulative_amount].map(v => td(fmt(n(v)), true)),
+  ].join('') + '</tr>').join('')
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(inv.invoice_no)}</title><style>
+    @page { size: A4 landscape; margin: 10mm }
+    body { font-family: Arial, sans-serif; font-size: 9px; color: #111 }
+    h1 { font-size: 15px; margin: 0 0 4px } p { margin: 0 0 8px }
+    table { width: 100%; border-collapse: collapse } thead { display: table-header-group } tr { break-inside: avoid }
+    th, td { border: 1px solid #999; padding: 3px 4px; text-align: left; vertical-align: top } .n { text-align: right; white-space: nowrap }
+    .t td { font-weight: bold }
+  </style></head><body>
+    <h1>${esc(project)}</h1>
+    <p>Invoice ${esc(inv.invoice_no)} · ${esc(dmy(inv.invoice_date))} · ${inv.status}</p>
+    <table><thead>
+      <tr>${['Item', 'Description', 'Unit', 'BOQ Qty', 'Rate', 'BOQ Amount'].map(h => `<th rowspan="2">${h}</th>`).join('')}<th colspan="3">Quantity executed</th><th colspan="3">Amount executed (RWF)</th></tr>
+      <tr>${'<th>Previous</th><th>Present</th><th>Cumulative</th>'.repeat(2)}</tr>
+    </thead><tbody>${rows}
+      <tr class="t"><td colspan="9" class="n">Total (RWF)</td>${[n(inv.previous_total), n(inv.total), n(inv.previous_total) + n(inv.total)].map(v => td(fmt(v), true)).join('')}</tr>
+    </tbody></table>${inv.notes ? `<p style="margin-top:8px">${esc(inv.notes)}</p>` : ''}
+  </body></html>`
+  const frame = document.createElement('iframe')
+  frame.style.cssText = 'position:fixed;width:0;height:0;border:0'
+  frame.onload = () => {
+    const win = frame.contentWindow!
+    win.onafterprint = () => frame.remove()
+    win.focus()
+    win.print()
+  }
+  frame.srcdoc = html
+  document.body.appendChild(frame)
+}
+
+const iconBtn = 'rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-brand disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-slate-500'
 
 interface Extra { description: string; unit: string; quantity: string; rate: string }
 
@@ -302,6 +344,7 @@ export default function ProjectInvoices({ id }: { id: string }) {
 
   const q = useQuery({ queryKey: ['invoices', id], queryFn: () => listInvoices(id) })
   const invoices = q.data ?? []
+  const project = useQuery({ queryKey: ['project', id], queryFn: () => getProject(id) })
   const draft = invoices.find(i => i.status === 'Draft')
 
   const [search, setSearch] = useState('')
@@ -446,10 +489,12 @@ export default function ProjectInvoices({ id }: { id: string }) {
                       <td className="whitespace-nowrap px-4 py-3 font-medium tnum">{rwf(n(inv.total))}</td>
                       <td className="whitespace-nowrap px-4 py-3 tnum" title={inv.status === 'Draft' ? 'If submitted' : undefined}>{rwf(n(inv.previous_total) + n(inv.total))}</td>
                       <td className="px-4 py-3">
-                        <div className="flex justify-end gap-3 whitespace-nowrap text-xs">
-                          {inv.status === 'Submitted' && <button disabled={paid.isPending} onClick={() => paid.mutate(inv)} className="text-emerald-700 hover:underline">Mark paid</button>}
-                          {inv.latest && <button onClick={() => setDlg({ kind: 'edit', invoice: inv })} className="text-brand hover:underline">Edit</button>}
-                          {inv.latest && <button onClick={() => { del.reset(); setDeleting(inv) }} className="text-red-600 hover:underline">Delete</button>}
+                        <div className="flex justify-end gap-1 whitespace-nowrap">
+                          {inv.status === 'Submitted' && <button type="button" title="Mark paid" aria-label={`Mark ${inv.invoice_no} paid`} disabled={paid.isPending} onClick={() => paid.mutate(inv)} className={iconBtn}><CheckCircle2 size={17} /></button>}
+                          <button type="button" title="View" aria-label={`View ${inv.invoice_no}`} aria-expanded={expanded === inv.id} onClick={() => setExpanded(expanded === inv.id ? null : inv.id)} className={iconBtn}><Eye size={17} /></button>
+                          <button type="button" title="Download PDF" aria-label={`Download ${inv.invoice_no}`} disabled={!project.data} onClick={() => downloadInvoice(inv, project.data?.name ?? id)} className={iconBtn}><Download size={17} /></button>
+                          <button type="button" title={inv.latest ? 'Edit' : 'Only the latest invoice can be edited'} aria-label={`Edit ${inv.invoice_no}`} disabled={!inv.latest} onClick={() => setDlg({ kind: 'edit', invoice: inv })} className={iconBtn}><Pencil size={17} /></button>
+                          <button type="button" title={inv.latest ? 'Delete' : 'Only the latest invoice can be deleted'} aria-label={`Delete ${inv.invoice_no}`} disabled={!inv.latest} onClick={() => { del.reset(); setDeleting(inv) }} className={`${iconBtn} text-red-600 hover:text-red-700`}><Trash2 size={17} /></button>
                         </div>
                       </td>
                     </tr>
