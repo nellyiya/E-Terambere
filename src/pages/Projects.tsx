@@ -127,7 +127,7 @@ export default function Projects() {
           </div>
 
           <div className="mt-5 grid grid-cols-3 gap-2 text-center">
-            {([['Contract time progress', p.progress, 'var(--color-brand)'], ['Financial progress', p.financialProgress, '#e8842b'], ['Invoicing progress', p.invoicingProgress, '#3b82f6']] as const).map(([label, v, color]) => (
+            {([['Contract time progress', p.progress, 'var(--color-brand)'], ['Financial progress', p.financialProgress, 'var(--color-brand)'], ['Invoicing progress', p.invoicingProgress, 'var(--color-brand)']] as const).map(([label, v, color]) => (
               <div key={label} className="flex flex-col items-center gap-1.5">
                 <Ring v={pct1(v)} size={80} color={color} label={label} />
                 <span className="text-xs text-slate-500">{label}</span>
