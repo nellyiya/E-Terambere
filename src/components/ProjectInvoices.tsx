@@ -428,46 +428,37 @@ export default function ProjectInvoices({ id, name }: { id: string; name: string
             {invoices.length ? 'No invoices match these filters.' : 'No invoices yet. Click "New Invoice" to create the first one.'}
           </div>
         ) : (
-          <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-2 xl:grid-cols-3">
-            {shown.map(inv => (
-              <div key={inv.id} className={`card-shadow rounded-3xl border border-slate-200 bg-white p-5 transition hover:shadow-lg ${expanded === inv.id ? 'col-span-full' : ''}`}>
-                <div className="flex items-start gap-3">
-                  <span style={GRADIENT} className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-white shadow-md shadow-brand/30"><FileText size={19} /></span>
-                  <div className="min-w-0 flex-1">
-                    <h3 className="truncate text-base font-semibold leading-7">{inv.invoice_no}</h3>
-                    <p className="text-sm text-slate-500">{dmy(inv.invoice_date)} · {inv.lines.filter(l => n(l.quantity) !== 0).length} billed</p>
-                  </div>
-                  <span className={`shrink-0 rounded-full px-3 py-0.5 text-xs font-medium ${statusColor[inv.status]}`}>{inv.status}</span>
-                </div>
-
-                <dl className="mt-5 space-y-2 text-sm">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <dt className="text-slate-500">This invoice</dt>
-                    <dd className="text-lg font-bold text-brand tnum">{rwf(n(inv.total))}</dd>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-3">
-                    <dt className="text-slate-500">Previous</dt>
-                    <dd className="font-medium tnum">{rwf(n(inv.previous_total))}</dd>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-3">
-                    <dt className="text-slate-500">{inv.status === 'Draft' ? 'Cumulative if submitted' : 'Cumulative'}</dt>
-                    <dd className="font-medium tnum">{rwf(n(inv.previous_total) + n(inv.total))}</dd>
-                  </div>
-                </dl>
-
-                <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs">
-                  <button type="button" aria-expanded={expanded === inv.id} onClick={() => setExpanded(expanded === inv.id ? null : inv.id)} className="flex items-center gap-1 font-medium text-brand">
-                    {expanded === inv.id ? <>Hide details <ChevronUp size={14} /></> : <>View details <ChevronDown size={14} /></>}
-                  </button>
-                  <div className="flex gap-3">
-                    {inv.status === 'Submitted' && <button disabled={paid.isPending} onClick={() => paid.mutate(inv)} className="text-emerald-700 hover:underline">Mark paid</button>}
-                    {inv.latest && <button onClick={() => setDlg({ kind: 'edit', invoice: inv })} className="text-brand hover:underline">Edit</button>}
-                    {inv.latest && <button onClick={() => { del.reset(); setDeleting(inv) }} className="text-red-600 hover:underline">Delete</button>}
-                  </div>
-                </div>
-
-                {expanded === inv.id && (
-                  <div className="mt-4">
+          <div className="card-shadow overflow-x-auto rounded-3xl border border-slate-200 bg-white">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-slate-50 text-slate-500">
+                <tr>{['Invoice No.', 'Date', 'Status', 'Items', 'Previous', 'This invoice', 'Cumulative', ''].map(h => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
+              </thead>
+              <tbody>
+                {shown.map(inv => (
+                  <Fragment key={inv.id}>
+                    <tr className="border-t border-slate-100 hover:bg-slate-50">
+                      <td className="px-4 py-3">
+                        <button type="button" aria-expanded={expanded === inv.id} onClick={() => setExpanded(expanded === inv.id ? null : inv.id)} className="flex items-center gap-2 whitespace-nowrap font-medium text-brand">
+                          {expanded === inv.id ? <ChevronUp size={15} /> : <ChevronDown size={15} />}{inv.invoice_no}
+                        </button>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3">{dmy(inv.invoice_date)}</td>
+                      <td className="px-4 py-3"><span className={`rounded px-2 py-0.5 text-xs ${statusColor[inv.status]}`}>{inv.status}</span></td>
+                      <td className="px-4 py-3">{inv.lines.filter(l => n(l.quantity) !== 0).length}</td>
+                      <td className="whitespace-nowrap px-4 py-3 tnum">{rwf(n(inv.previous_total))}</td>
+                      <td className="whitespace-nowrap px-4 py-3 font-medium tnum">{rwf(n(inv.total))}</td>
+                      <td className="whitespace-nowrap px-4 py-3 tnum" title={inv.status === 'Draft' ? 'If submitted' : undefined}>{rwf(n(inv.previous_total) + n(inv.total))}</td>
+                      <td className="px-4 py-3">
+                        <div className="flex justify-end gap-3 whitespace-nowrap text-xs">
+                          {inv.status === 'Submitted' && <button disabled={paid.isPending} onClick={() => paid.mutate(inv)} className="text-emerald-700 hover:underline">Mark paid</button>}
+                          {inv.latest && <button onClick={() => setDlg({ kind: 'edit', invoice: inv })} className="text-brand hover:underline">Edit</button>}
+                          {inv.latest && <button onClick={() => { del.reset(); setDeleting(inv) }} className="text-red-600 hover:underline">Delete</button>}
+                        </div>
+                      </td>
+                    </tr>
+                    {expanded === inv.id && (
+                      <tr className="border-t border-slate-100">
+                        <td colSpan={8} className="px-4 pb-4">
                   {inv.notes && <p className="mb-3 mt-3 text-sm text-slate-500">{inv.notes}</p>}
                   <div className="mt-3 overflow-x-auto">
                     <table className="w-full border-collapse text-sm">
@@ -478,10 +469,13 @@ export default function ProjectInvoices({ id, name }: { id: string; name: string
                       <Totals previous={n(inv.previous_total)} present={n(inv.total)} />
                     </table>
                   </div>
-                  </div>
-                )}
-              </div>
-            ))}
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
 
