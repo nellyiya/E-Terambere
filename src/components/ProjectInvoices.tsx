@@ -6,6 +6,7 @@ import { formatDecimal } from '../lib/decimal'
 import { dmy } from '../lib/period'
 import { rwf } from '../services/costs'
 import { mgmtKeys } from '../services/managementApi'
+import { projectChangedKeys } from '../services/projectsApi'
 import {
   listInvoices,
   listBillingItems,
@@ -160,7 +161,7 @@ function InvoiceDialog({
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['invoices', code] })
       qc.invalidateQueries({ queryKey: ['invoice-items', code] })
-      mgmtKeys.forEach(k => qc.invalidateQueries({ queryKey: [k] }))
+      [...mgmtKeys, ...projectChangedKeys].forEach(k => qc.invalidateQueries({ queryKey: [k] }))
       onClose()
     },
   })
@@ -307,7 +308,7 @@ export default function ProjectInvoices({ id }: { id: string }) {
     mutationFn: (inv: Invoice) => markInvoicePaid(inv.id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['invoices', id] })
-      mgmtKeys.forEach(k => qc.invalidateQueries({ queryKey: [k] }))
+      [...mgmtKeys, ...projectChangedKeys].forEach(k => qc.invalidateQueries({ queryKey: [k] }))
     },
   })
 
@@ -316,7 +317,7 @@ export default function ProjectInvoices({ id }: { id: string }) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['invoices', id] })
       qc.invalidateQueries({ queryKey: ['invoice-items', id] })
-      mgmtKeys.forEach(k => qc.invalidateQueries({ queryKey: [k] }))
+      [...mgmtKeys, ...projectChangedKeys].forEach(k => qc.invalidateQueries({ queryKey: [k] }))
       setDeleting(null)
     },
   })

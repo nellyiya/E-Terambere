@@ -160,7 +160,14 @@ def stats(db: Session, ids: list[int]) -> dict[int, dict]:
     approved = q(select(Report.project_id, func.count()).where(Report.project_id.in_(ids), Report.status == APPROVED).group_by(Report.project_id))
     sites = q(select(Site.project_id, func.count()).where(Site.project_id.in_(ids)).group_by(Site.project_id))
     parts = totals_by_project(cost_events(db, ids))
-    return {i: dict(earned=float(earned.get(i) or 0), spent=sum(parts[i].values()) if i in parts else 0, parts=dict(parts[i]) if i in parts else {}, reports=reports.get(i, 0), approved=approved.get(i, 0), sites=sites.get(i, 0)) for i in ids}
+    # Drafts are not billed yet, so they do not count.
+    invoiced = q(
+        select(Invoice.project_id, func.sum(InvoiceLine.amount))
+        .join(InvoiceLine, InvoiceLine.invoice_id == Invoice.id)
+        .where(Invoice.project_id.in_(ids), Invoice.status != "Draft")
+        .group_by(Invoice.project_id)
+    )
+    return {i: dict(invoiced=float(invoiced.get(i) or 0), earned=float(earned.get(i) or 0), spent=sum(parts[i].values()) if i in parts else 0, parts=dict(parts[i]) if i in parts else {}, reports=reports.get(i, 0), approved=approved.get(i, 0), sites=sites.get(i, 0)) for i in ids}
 
 def earned_as_of(db: Session, pid: int, as_of: date | None) -> Decimal:
     """Turnover of one project counting only approved reported work dated on or before `as_of` (None = no limit).
@@ -182,9 +189,13 @@ def earned_as_of(db: Session, pid: int, as_of: date | None) -> Decimal:
         total += qty * Decimal(str(rate or 0))
     return total
 
+def invoicing_progress(s: dict) -> float:
+    """Amount invoiced as a share of the reported work value, in percent."""
+    return round(s["invoiced"] * 100 / s["earned"], 1) if s["earned"] > 0 else 0.0
+
 def project_out(p: Project, s: dict) -> dict:
     return dict(id=p.code, name=p.name, project_type=p.project_type, client=p.client, consultant=p.consultant, location=p.location or p.district, start_date=p.start_date, end_date=p.end_date,
-                duration_days=(p.end_date - p.start_date).days if p.start_date and p.end_date else None, status=p.status, contract_value=p.contract_value, progress=physical_progress(p.start_date, p.end_date), financial_progress=fin_progress(p.contract_value, s["earned"]), spent=s["spent"],
+                duration_days=(p.end_date - p.start_date).days if p.start_date and p.end_date else None, status=p.status, contract_value=p.contract_value, progress=physical_progress(p.start_date, p.end_date), financial_progress=fin_progress(p.contract_value, s["earned"]), invoicing_progress=invoicing_progress(s), spent=s["spent"],
                 sites=s["sites"], reports=s["reports"], supervisor=({"id": p.supervisor.id, "name": p.supervisor.name} if p.supervisor else None),
                 supervisors=[{"id": sv.id, "name": sv.name} for sv in p.supervisors])
 
@@ -1897,17 +1908,8 @@ def dashboard(db: Session = Depends(get_db)):
     by_cat: dict[str, int] = {}
     for _, _, cat, amt in cost_events(db, [p.id for p in projects]):
         by_cat[cat] = by_cat.get(cat, 0) + amt
-    # Average invoicing progress across projects (invoiced / reported work value)
-    from .models import Invoice as Inv, InvoiceLine as IL
-    inv_pcts = []
-    for p in projects:
-        inv_total = float(db.scalar(
-            select(func.coalesce(func.sum(IL.amount), 0))
-            .join(Inv, Inv.id == IL.invoice_id)
-            .where(Inv.project_id == p.id)
-        ) or 0)
-        earned = float(st[p.id]["earned"])
-        inv_pcts.append(round(inv_total * 100 / earned, 1) if earned > 0 else 0.0)
+    # Average of each project's invoicing progress
+    inv_pcts = [invoicing_progress(st[p.id]) for p in projects]
     avg_invoicing = round(sum(inv_pcts) / len(inv_pcts), 1) if inv_pcts else 0.0
     return {"kpi": {"projects": len(projects), "active": sum(p.status == "Active" for p in projects), "completed": sum(p.status == "Completed" for p in projects),
                     "avg_progress": round(sum(progs) / len(progs)) if progs else 0, "avg_financial_progress": round(

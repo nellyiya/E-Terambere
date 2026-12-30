@@ -144,6 +144,7 @@ export default function Projects() {
           <div className="mt-5 space-y-2">
             <PBar label="Contract Time Progress" v={p.progress} />
             <PBar label="Financial Progress" v={p.financialProgress} />
+            <PBar label="Invoicing Progress" v={p.invoicingProgress} />
             {p.financialProgress > 100 && <p className="text-xs font-medium text-red-700">Check BOQ: earned value is above the contract value</p>}
           </div>
 
@@ -155,8 +156,8 @@ export default function Projects() {
             <span className="shrink-0">{p.sites} {p.sites === 1 ? 'site' : 'sites'}  -  {p.reports} {p.reports === 1 ? 'report' : 'reports'}</span>
           </div>
         </Link>))}</div>
-      : <div className="card-shadow overflow-x-auto rounded-3xl border border-slate-200 bg-white"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-slate-500"><tr>{['ID', 'Project', 'Location', 'Status', 'Contract Time', 'Financial', 'Sites', 'Reports'].map(h => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>
-        <tbody>{data.rows.map(p => <tr key={p.id} className="border-t border-slate-100 hover:bg-slate-50"><td className="px-4 py-3">{p.id}</td><td className="px-4 py-3 font-medium"><Link to={`/projects/${p.id}/overview`} className="text-brand">{p.name}</Link></td><td className="px-4 py-3">{p.location}</td><td className="px-4 py-3"><span className={`rounded px-2 py-0.5 text-xs ${badge[p.status]}`}>{p.status}</span></td><td className="px-4 py-3">{pct1(p.progress)}%</td><td className={`px-4 py-3 ${p.financialProgress > 100 ? 'font-medium text-red-700' : ''}`}>{pct1(p.financialProgress)}%</td><td className="px-4 py-3">{p.sites}</td><td className="px-4 py-3">{p.reports}</td></tr>)}</tbody></table></div>}
+      : <div className="card-shadow overflow-x-auto rounded-3xl border border-slate-200 bg-white"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-slate-500"><tr>{['ID', 'Project', 'Location', 'Status', 'Contract Time', 'Financial', 'Invoicing', 'Sites', 'Reports'].map(h => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>
+        <tbody>{data.rows.map(p => <tr key={p.id} className="border-t border-slate-100 hover:bg-slate-50"><td className="px-4 py-3">{p.id}</td><td className="px-4 py-3 font-medium"><Link to={`/projects/${p.id}/overview`} className="text-brand">{p.name}</Link></td><td className="px-4 py-3">{p.location}</td><td className="px-4 py-3"><span className={`rounded px-2 py-0.5 text-xs ${badge[p.status]}`}>{p.status}</span></td><td className="px-4 py-3">{pct1(p.progress)}%</td><td className={`px-4 py-3 ${p.financialProgress > 100 ? 'font-medium text-red-700' : ''}`}>{pct1(p.financialProgress)}%</td><td className={`px-4 py-3 ${p.invoicingProgress > 100 ? 'font-medium text-red-700' : ''}`}>{pct1(p.invoicingProgress)}%</td><td className="px-4 py-3">{p.sites}</td><td className="px-4 py-3">{p.reports}</td></tr>)}</tbody></table></div>}
 
     <div className="flex items-center justify-between text-sm text-slate-500"><span>{data?.total ?? 0} {data?.total === 1 ? 'project' : 'projects'}</span>
       <div className="flex items-center gap-2"><button disabled={q.page <= 1} onClick={() => set('page', String(q.page - 1))} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 disabled:opacity-40">Previous</button>Page {q.page} of {pages}<button disabled={q.page >= pages} onClick={() => set('page', String(q.page + 1))} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 disabled:opacity-40">Next</button></div></div>
