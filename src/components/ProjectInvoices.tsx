@@ -161,7 +161,7 @@ function InvoiceDialog({
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['invoices', code] })
       qc.invalidateQueries({ queryKey: ['invoice-items', code] })
-      [...mgmtKeys, ...projectChangedKeys].forEach(k => qc.invalidateQueries({ queryKey: [k] }))
+      ;[...mgmtKeys, ...projectChangedKeys].forEach(k => qc.invalidateQueries({ queryKey: [k] }))
       onClose()
     },
   })
@@ -308,7 +308,7 @@ export default function ProjectInvoices({ id }: { id: string }) {
     mutationFn: (inv: Invoice) => markInvoicePaid(inv.id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['invoices', id] })
-      [...mgmtKeys, ...projectChangedKeys].forEach(k => qc.invalidateQueries({ queryKey: [k] }))
+      ;[...mgmtKeys, ...projectChangedKeys].forEach(k => qc.invalidateQueries({ queryKey: [k] }))
     },
   })
 
@@ -317,7 +317,7 @@ export default function ProjectInvoices({ id }: { id: string }) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['invoices', id] })
       qc.invalidateQueries({ queryKey: ['invoice-items', id] })
-      [...mgmtKeys, ...projectChangedKeys].forEach(k => qc.invalidateQueries({ queryKey: [k] }))
+      ;[...mgmtKeys, ...projectChangedKeys].forEach(k => qc.invalidateQueries({ queryKey: [k] }))
       setDeleting(null)
     },
   })
